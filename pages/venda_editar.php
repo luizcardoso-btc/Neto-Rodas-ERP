@@ -61,7 +61,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'edit_
 
 $customers = Database::all("SELECT id, CONCAT_WS(' ', first_name, last_name) name, phone FROM customers ORDER BY first_name, last_name");
 $sellers = Database::all('SELECT id, name FROM sellers ORDER BY name');
-$products = Database::all('SELECT id, name, brand, location, stock, condition_type FROM products WHERE active = 1 OR id IN (SELECT product_id FROM sale_items WHERE sale_id = ' . (int) $saleId . ') ORDER BY name');
+$products = Database::all('SELECT id, name, brand, location, stock, condition_type, owner, no_invoice FROM products WHERE active = 1 OR id IN (SELECT product_id FROM sale_items WHERE sale_id = ' . (int) $saleId . ') ORDER BY name');
 $items = Database::all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY id', [$saleId]);
 $pays = Database::all('SELECT * FROM sale_payments WHERE sale_id = ? ORDER BY id', [$saleId]);
 $due = Database::value('SELECT due_date FROM accounts_receivable WHERE sale_id = ? ORDER BY id LIMIT 1', [$saleId]);

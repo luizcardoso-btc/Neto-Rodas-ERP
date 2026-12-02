@@ -12,6 +12,12 @@ $bySeller = Database::all(
      WHERE DATE_FORMAT(s.created_at,'%Y-%m') = ? GROUP BY sel.id, sel.name ORDER BY total DESC",
     [$month]
 );
+$byOwner = Database::all(
+    "SELECT p.owner, p.condition_type, SUM(i.quantity) n, SUM(i.quantity * i.unit_price) total, SUM(i.quantity * i.unit_cost) cost
+     FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
+     WHERE DATE_FORMAT(s.created_at,'%Y-%m') = ? AND p.category = 'pneu' GROUP BY p.owner, p.condition_type ORDER BY p.owner = 'NETO' DESC, p.owner, p.condition_type",
+    [$month]
+);
 $byPay = Database::all(
     "SELECT p.method, SUM(p.amount) total FROM sale_payments p JOIN sales s ON s.id = p.sale_id
      WHERE DATE_FORMAT(s.created_at,'%Y-%m') = ? GROUP BY p.method ORDER BY total DESC",
@@ -56,6 +62,12 @@ $payLabel = ['dinheiro' => 'Dinheiro', 'pix' => 'Pix', 'cartao' => 'Cartão', 'p
     <?php foreach ($byPay as $r): ?><div class="lrow"><span><?= e($payLabel[$r['method']] ?? $r['method']) ?></span><b><?= money($r['total']) ?></b></div><?php endforeach; ?>
     <?php if (!$byPay): ?><p class="muted" style="margin-top:12px">Sem pagamentos neste mês.</p><?php endif; ?></div>
 </div>
+
+<?php if (count(array_unique(array_column($byOwner, 'owner'))) > 1 || array_filter($byOwner, fn ($r) => $r['owner'] !== 'NETO')): ?>
+<div class="card"><h2>Pneus vendidos por dono do estoque</h2>
+  <?php foreach ($byOwner as $r): ?><div class="lrow"><span><b><?= e($r['owner']) ?></b> · pneu <?= e($r['condition_type']) ?> · <?= (int) $r['n'] ?> un.</span><b><?= money($r['total']) ?></b></div><?php endforeach; ?>
+</div>
+<?php endif; ?>
 
 <div class="card">
   <div class="actions" style="justify-content:space-between;align-items:center"><h2>Faturamento por dia</h2><div class="chips" id="chips"></div></div>

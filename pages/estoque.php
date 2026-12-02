@@ -37,7 +37,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($linked) { // roda com nome do provador: mantem o nome do catalogo (com o aro e a condicao atuais)
                     $w['name'] = App\RimNames::stockName($linked['name'], (int) $w['rim'], $condW);
                 }
-                $dup = $linked ? null : Database::value('SELECT id FROM products WHERE name = ? AND condition_type = ? AND id <> ? AND active = 1 LIMIT 1', [$w['name'], $condW, $id]);
+                $dup = $linked ? null : Database::value('SELECT id FROM products WHERE name = ? AND condition_type = ? AND owner = ? AND id <> ? AND active = 1 LIMIT 1', [$w['name'], $condW, App\StockOwner::clean($_POST['owner'] ?? ''), $id]);
                 if ($dup) {
                     throw new DomainException('Este jogo ja esta cadastrado (' . $w['name'] . '). Use o Ajuste de estoque para somar jogos.');
                 }
@@ -64,12 +64,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $t('brand', 80), $t('model', 80), $t('compatible_cars', 1000), $t('width', 10), $t('profile', 10), $t('rim', 10),
                 $t('location', 60), parse_money($_POST['cost_price'] ?? 0), parse_money($_POST['price'] ?? 0),
                 trim((string) ($_POST['wholesale_price'] ?? '')) === '' ? null : parse_money($_POST['wholesale_price']),
+                App\StockOwner::clean($_POST['owner'] ?? ''), !empty($_POST['no_invoice']) ? 1 : 0,
             ];
             $image = save_image();
             if ($id) {
                 Database::run(
                     'UPDATE products SET name=?, description=?, gtin=?, mpn=?, google_category=?, category=?, condition_type=?, brand=?, model=?,
-                     compatible_cars=?, width=?, profile=?, rim=?, location=?, cost_price=?, price=?, wholesale_price=?' . ($image ? ', image_path=?' : '') . ' WHERE id=?',
+                     compatible_cars=?, width=?, profile=?, rim=?, location=?, cost_price=?, price=?, wholesale_price=?, owner=?, no_invoice=?' . ($image ? ', image_path=?' : '') . ' WHERE id=?',
                     array_merge($vals, $image ? [$image] : [], [$id])
                 );
                 flash('ok', 'Produto atualizado.');
@@ -77,7 +78,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $qty = max(0, (int) ($_POST['initial_qty'] ?? 0));
                 $pid = Database::insert(
                     'INSERT INTO products (name, description, gtin, mpn, google_category, category, condition_type, brand, model, compatible_cars,
-                     width, profile, rim, location, cost_price, price, wholesale_price, image_path, stock) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+                     width, profile, rim, location, cost_price, price, wholesale_price, owner, no_invoice, image_path, stock) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                     array_merge($vals, [$image, $qty])
                 );
                 if ($qty > 0) {
@@ -131,11 +132,18 @@ $where = ['1=1'];
 $args = [];
 if ($q !== '') {
     $like = '%' . addcslashes($q, '%_\\') . '%';
-    $where[] = "(name LIKE ? OR brand LIKE ? OR model LIKE ? OR gtin LIKE ? OR mpn LIKE ? OR CONCAT_WS('/', width, profile, rim) LIKE ? OR location LIKE ?)";
-    array_push($args, $like, $like, $like, $like, $like, $like, $like);
+    $where[] = "(name LIKE ? OR brand LIKE ? OR model LIKE ? OR gtin LIKE ? OR mpn LIKE ? OR CONCAT_WS('/', width, profile, rim) LIKE ? OR location LIKE ? OR owner LIKE ?)";
+    array_push($args, $like, $like, $like, $like, $like, $like, $like, $like);
 }
 if (isset(CATEGORIES[$cat])) { $where[] = 'category = ?'; $args[] = $cat; }
 if (in_array($cond, ['novo', 'usado', 'atacado'], true)) { $where[] = 'condition_type = ?'; $args[] = $cond; }
+$dono = upper(trim((string) ($_GET['dono'] ?? '')));
+if ($dono !== '') { $where[] = 'owner = ?'; $args[] = $dono; }
+$owners = App\StockOwner::all();
+$ownCnt = [];
+foreach (Database::all("SELECT owner o, condition_type c, COALESCE(SUM(stock),0) q FROM products WHERE active = 1 AND category = 'pneu' GROUP BY owner, condition_type") as $r) {
+    $ownCnt[$r['o']][$r['c']] = (int) $r['q'];
+}
 $w = implode(' AND ', $where);
 
 $perPage = 40;
@@ -148,7 +156,7 @@ foreach (Database::all("SELECT category k, condition_type c, COUNT(*) n, COALESC
     $tabCnt[$r['k'] . '_' . $r['c']] = $r;
 }
 $edit = isset($_GET['edit']) ? Database::one('SELECT * FROM products WHERE id = ?', [(int) $_GET['edit']]) : null;
-$allProducts = Database::all('SELECT id, name, brand, stock, condition_type, location FROM products WHERE active = 1 ORDER BY name, brand, condition_type LIMIT 2000');
+$allProducts = Database::all('SELECT id, name, brand, stock, condition_type, owner, no_invoice, location FROM products WHERE active = 1 ORDER BY name, brand, condition_type LIMIT 2000');
 $v = fn (string $k, string $d = '') => e((string) ($edit[$k] ?? $d));
 ?>
 <section class="hero slim"><div><h1>Estoque</h1><p>Cadastre produtos, acompanhe quantidades e corrija diferencas com ajuste manual. Toda movimentacao fica registrada.</p></div><?php if (App\Auth::isAdmin()): ?><a class="btn ghost sm" href="<?= e(url('estoque', ['rodas_nomes' => 1])) ?>">Nomes das rodas (provador)</a><?php endif; ?></section>
@@ -182,6 +190,10 @@ foreach (Database::all("SELECT condition_type c, category k, COALESCE(SUM(stock)
         <div class="row c2">
           <select name="category" id="f-cat" aria-label="Categoria"><?php foreach (CATEGORIES as $k => $l): ?><option value="<?= $k ?>" <?= ($edit['category'] ?? ($_GET['newcat'] ?? 'pneu')) === $k ? 'selected' : '' ?>><?= $l ?></option><?php endforeach; ?></select>
           <select name="condition_type" aria-label="Condicao"><option value="novo">Novo</option><option value="usado" <?= ($edit['condition_type'] ?? '') === 'usado' ? 'selected' : '' ?>>Usado</option><option value="atacado" <?= ($edit['condition_type'] ?? '') === 'atacado' ? 'selected' : '' ?>>ATACADO</option></select>
+        </div>
+        <div class="row c2 own-row">
+          <label class="birth"><span>Estoque de quem?</span><select name="owner" aria-label="Dono do estoque"><?php $curOwn = $edit['owner'] ?? ($_GET['dono'] ?? App\StockOwner::DEFAULT); foreach ($owners as $o): ?><option value="<?= e($o) ?>" <?= $o === upper((string) $curOwn) ? 'selected' : '' ?>><?= e($o) ?></option><?php endforeach; ?></select></label>
+          <label class="chk" style="align-self:end;padding-bottom:10px"><input type="checkbox" name="no_invoice" value="1" <?= !empty($edit['no_invoice']) ? 'checked' : '' ?>> Sem nota (S/N)</label>
         </div>
 
         <div id="f-wheel" class="stack" hidden>
@@ -256,13 +268,20 @@ foreach (Database::all("SELECT condition_type c, category k, COALESCE(SUM(stock)
   <div class="card">
     <h2>Produtos</h2>
     <div class="fin-tabs" style="margin:12px 0">
-      <a class="pill <?= $grp === '' ? 'on' : '' ?>" href="<?= e(url('estoque', ['q' => $q])) ?>">Todos</a>
+      <a class="pill <?= $grp === '' ? 'on' : '' ?>" href="<?= e(url('estoque', ['q' => $q, 'dono' => $dono])) ?>">Todos</a>
       <?php foreach ($GROUPS as $gk => [$gl, $gc, $gd]): $tc = $tabCnt[$gc . '_' . $gd] ?? ['n' => 0, 'q' => 0]; ?>
-        <a class="pill <?= $grp === $gk ? 'on' : '' ?>" href="<?= e(url('estoque', ['grp' => $gk, 'q' => $q])) ?>"><span class="dot <?= $gd === 'usado' ? 'redd' : ($gd === 'atacado' ? 'orangd' : 'greend') ?>"></span><?= e($gl) ?> <b><?= (int) $tc['q'] ?></b></a>
+        <a class="pill <?= $grp === $gk ? 'on' : '' ?>" href="<?= e(url('estoque', ['grp' => $gk, 'q' => $q, 'dono' => $dono])) ?>"><span class="dot <?= $gd === 'usado' ? 'redd' : ($gd === 'atacado' ? 'orangd' : 'greend') ?>"></span><?= e($gl) ?> <b><?= (int) $tc['q'] ?></b></a>
+      <?php endforeach; ?>
+    </div>
+    <div class="own-tabs">
+      <span class="small muted">Estoque de:</span>
+      <a class="pill <?= $dono === '' ? 'on' : '' ?>" href="<?= e(url('estoque', ['q' => $q, 'grp' => $grp])) ?>">Todos</a>
+      <?php foreach ($owners as $o): ?>
+        <a class="pill <?= $dono === $o ? 'on' : '' ?>" href="<?= e(url('estoque', ['q' => $q, 'grp' => $grp, 'dono' => $o])) ?>"><b><?= e($o) ?></b> <span class="small">pneu novo <?= (int) ($ownCnt[$o]['novo'] ?? 0) ?> · usado <?= (int) ($ownCnt[$o]['usado'] ?? 0) ?></span></a>
       <?php endforeach; ?>
     </div>
     <form class="filters" method="get" style="margin-top:4px;grid-template-columns:1fr auto">
-      <input type="hidden" name="page" value="estoque"><input type="hidden" name="grp" value="<?= e($grp) ?>">
+      <input type="hidden" name="page" value="estoque"><input type="hidden" name="grp" value="<?= e($grp) ?>"><input type="hidden" name="dono" value="<?= e($dono) ?>">
       <input name="q" placeholder="Buscar nome, marca, medida, aro, local" value="<?= e($q) ?>">
       <button class="btn" type="submit">Buscar</button>
     </form>
@@ -273,7 +292,8 @@ foreach (Database::all("SELECT condition_type c, category k, COALESCE(SUM(stock)
         <tr style="<?= $p['active'] ? '' : 'opacity:.5' ?>">
           <td><b><?= e($p['name']) ?></b><br>
             <?php if ($p['brand']): ?><span class="tag"><?= e($p['brand']) ?></span><?php endif; ?>
-            <span class="tag <?= $p['condition_type'] === 'usado' ? 'warn' : ($p['condition_type'] === 'atacado' ? 'orange' : 'green') ?>"><?= e($p['condition_type']) ?></span><?php if ($p['category'] === 'roda' && !str_starts_with((string) $p['name'], 'JOGO DE RODA ') && (!$p['model'] || !in_array(upper($p['model']), App\Wheel::FINISHES, true))): ?> <span class="tag red">fora do padrao: edite</span><?php endif; ?>
+            <span class="tag <?= $p['condition_type'] === 'usado' ? 'warn' : ($p['condition_type'] === 'atacado' ? 'orange' : 'green') ?>"><?= e($p['condition_type']) ?></span>
+            <span class="tag own <?= $p['owner'] === App\StockOwner::DEFAULT ? 'own-main' : 'own-other' ?>"><?= e($p['owner']) ?></span><?php if ($p['no_invoice']): ?> <span class="tag red">S/N</span><?php endif; ?><?php if ($p['category'] === 'roda' && !str_starts_with((string) $p['name'], 'JOGO DE RODA ') && (!$p['model'] || !in_array(upper($p['model']), App\Wheel::FINISHES, true))): ?> <span class="tag red">fora do padrao: edite</span><?php endif; ?>
             <?php if ($p['gtin']): ?><span class="small muted"><?= e($p['gtin']) ?></span><?php endif; ?></td>
           <td><?= $p['category'] === 'roda' ? ($p['rim'] ? 'R' . e($p['rim']) : '-') : (e(trim(($p['width'] ?? '') . ($p['profile'] ? '/' . $p['profile'] : '') . ($p['rim'] ? ' R' . $p['rim'] : ''))) ?: '-') ?></td>
           <td><?= e($p['location'] ?? '-') ?></td>
@@ -291,9 +311,9 @@ foreach (Database::all("SELECT condition_type c, category k, COALESCE(SUM(stock)
     </table></div>
     <?php $pages = (int) ceil($total / $perPage); if ($pages > 1): ?>
       <div class="pager"><span class="muted small"><?= $total ?> produtos</span>
-        <?php if ($pg > 1): ?><a class="btn ghost sm" href="<?= e(url('estoque', ['q' => $q, 'grp' => $grp, 'p' => $pg - 1])) ?>">Anterior</a><?php endif; ?>
+        <?php if ($pg > 1): ?><a class="btn ghost sm" href="<?= e(url('estoque', ['q' => $q, 'grp' => $grp, 'dono' => $dono, 'p' => $pg - 1])) ?>">Anterior</a><?php endif; ?>
         <span class="small">Pagina <?= $pg ?> de <?= $pages ?></span>
-        <?php if ($pg < $pages): ?><a class="btn ghost sm" href="<?= e(url('estoque', ['q' => $q, 'grp' => $grp, 'p' => $pg + 1])) ?>">Proxima</a><?php endif; ?>
+        <?php if ($pg < $pages): ?><a class="btn ghost sm" href="<?= e(url('estoque', ['q' => $q, 'grp' => $grp, 'dono' => $dono, 'p' => $pg + 1])) ?>">Proxima</a><?php endif; ?>
       </div>
     <?php endif; ?>
   </div>

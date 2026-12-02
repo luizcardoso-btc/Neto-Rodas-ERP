@@ -43,7 +43,7 @@ $tot = Loans::totals();
 $old = $_SESSION['loan_old'] ?? [];
 unset($_SESSION['loan_old']);
 $o = fn ($k, $d = '') => e((string) ($old[$k] ?? $d));
-$products = Database::all("SELECT id, name, brand, location, stock, condition_type, category FROM products WHERE active = 1 AND category IN ('pneu','roda','parafuso') ORDER BY category, name");
+$products = Database::all("SELECT id, name, brand, location, stock, condition_type, owner, no_invoice, category FROM products WHERE active = 1 AND category IN ('pneu','roda','parafuso') ORDER BY category, name");
 $sett = [];
 if ($rows) {
     foreach (Database::all('SELECT * FROM loan_settlements WHERE loan_id IN (' . implode(',', array_map(fn ($r) => (int) $r['id'], $rows)) . ') ORDER BY id') as $s) {

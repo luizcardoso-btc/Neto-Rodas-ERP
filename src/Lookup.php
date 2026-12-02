@@ -41,7 +41,8 @@ final class Lookup
         $condWord = null;
         foreach ($w[0] as $x) {
             $lx = mb_strtolower($x);
-            if (in_array($lx, ['atacado', 'usado', 'usados', 'novo', 'novos'], true)) {
+            if (in_array($lx, ['atacado', 'usado', 'usados', 'novo', 'novos'], true)) { // "novo hebert": condicao + dono
+
                 $condWord = rtrim($lx, 's');
             }
         }
@@ -73,11 +74,11 @@ final class Lookup
             if (preg_match('/^r\d{2}$/i', $word)) {
                 continue;
             }
-            $where .= " AND CONCAT_WS(' ', brand, model, name, description) LIKE ?";
+            $where .= " AND CONCAT_WS(' ', brand, model, name, description, owner) LIKE ?";
             $args[] = '%' . addcslashes($word, '%_\\') . '%';
         }
         $rows = Database::all(
-            "SELECT id, name, brand, model, description, price, wholesale_price, stock, condition_type, location, width, profile, rim FROM products
+            "SELECT id, name, brand, model, description, price, wholesale_price, stock, condition_type, owner, no_invoice, location, width, profile, rim FROM products
              WHERE $where" . self::condSql() . " ORDER BY " . self::condOrder() . "(stock > 0) DESC, width, profile, rim, brand, condition_type LIMIT 40",
             $args
         );
@@ -129,7 +130,7 @@ final class Lookup
     private static function catalog(string $where, array $args): array
     {
         $rows = Database::all(
-            "SELECT id, name, description, price, wholesale_price, stock, condition_type, location FROM products
+            "SELECT id, name, description, price, wholesale_price, stock, condition_type, owner, no_invoice, location FROM products
              WHERE $where" . self::condSql() . " ORDER BY " . self::condOrder() . "(condition_type = 'novo') DESC, (stock > 0) DESC, name LIMIT 30",
             $args
         );

@@ -149,6 +149,13 @@ function product_label(array $p, bool $withStock = true): string
     if ($cond !== '' && $cond !== 'novo') {
         $parts[] = $cond;
     }
+    $own = upper(trim((string) ($p['owner'] ?? '')));
+    if ($own !== '' && $own !== 'NETO') {
+        $parts[] = 'de ' . $own;
+    }
+    if (!empty($p['no_invoice'])) {
+        $parts[] = 'S/N';
+    }
     $loc = trim((string) ($p['location'] ?? ''));
     if ($loc !== '') {
         $parts[] = 'local ' . $loc;

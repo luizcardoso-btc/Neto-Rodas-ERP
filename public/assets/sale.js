@@ -82,7 +82,7 @@
       const unit = CATS[sel.value].unit || 'un.';
       list.innerHTML = rows.length
         ? rows.map((p, k) =>
-          `<li data-k="${k}"><b>${esc(p.label)}</b>${p.brand ? ' <span class="brand-tag">' + esc(p.brand) + (p.model ? ' ' + esc(p.model) : '') + '</span>' : ''} ${p.description ? '<span class="desc">' + esc(String(p.description).slice(0, 90)) + '</span>' : ''}<small>${p.condition_type === 'usado' ? '<span class="dot"></span>usado · ' : (p.condition_type === 'atacado' ? '<span class="dot orange-s"></span>atacado · ' : '')}${p.stock > 0 ? 'estoque ' + p.stock + ' ' + unit : 'sem estoque'} · ${brl(Math.round(p.price * 100))}${LISTALL.includes(sel.value) ? ' o jogo' : ''}</small></li>`).join('')
+          `<li data-k="${k}"><b>${esc(p.label)}</b>${p.owner ? ' <span class="own-tag' + (p.owner === 'NETO' ? '' : ' other') + '">' + esc(p.owner) + '</span>' : ''}${+p.no_invoice ? ' <span class="own-tag sn">S/N</span>' : ''}${p.brand ? ' <span class="brand-tag">' + esc(p.brand) + (p.model ? ' ' + esc(p.model) : '') + '</span>' : ''} ${p.description ? '<span class="desc">' + esc(String(p.description).slice(0, 90)) + '</span>' : ''}<small>${p.condition_type === 'usado' ? '<span class="dot"></span>usado · ' : (p.condition_type === 'atacado' ? '<span class="dot orange-s"></span>atacado · ' : '')}${p.stock > 0 ? 'estoque ' + p.stock + ' ' + unit : 'sem estoque'} · ${brl(Math.round(p.price * 100))}${LISTALL.includes(sel.value) ? ' o jogo' : ''}</small></li>`).join('')
         : `<li class="empty" style="cursor:default;color:var(--muted)">${CATS[sel.value].empty}</li>`;
       list.hidden = !LISTALL.includes(sel.value) && saleType.value !== 'atacado' && name.value.trim().length < 2;
       list.onclick = (ev) => {
