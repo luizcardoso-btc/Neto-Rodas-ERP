@@ -69,6 +69,65 @@ if ($items) {
         }
     }
 }
+// ---- pistas da diferenca ----
+// 1) possiveis cadastros duplicados: mesma medida (ou mesmo nome sem "PNEU"/espacos), mesma condicao e mesmo dono
+$norm = function (array $i): string {
+    if ($i['width'] && $i['profile'] && $i['rim']) {
+        $k = $i['width'] . '/' . $i['profile'] . 'R' . digits((string) $i['rim']);
+    } else {
+        $n = upper((string) $i['name']);
+        $n = (string) preg_replace('/^(PNEUS?|JOGO DE RODAS?|RODAS?)\s+/', '', $n);
+        if (preg_match('#(\d{3})\s*/\s*(\d{2})\s*R?\s*(\d{2})#', $n, $m)) {
+            $k = "$m[1]/$m[2]R$m[3]";
+        } else {
+            $k = (string) preg_replace('/[^A-Z0-9]/', '', $n);
+        }
+    }
+    return $k . '|' . $i['condition_type'] . '|' . $i['owner'];
+};
+$all = Database::all("SELECT id, name, brand, condition_type, owner, width, profile, rim, stock, created_at FROM products WHERE active = 1 AND category = ? ORDER BY id", [$cat]);
+$bucket = [];
+foreach ($all as $i) {
+    $bucket[$norm($i)][] = $i;
+}
+$dups = array_values(array_filter($bucket, function ($g) {
+    if (count($g) < 2) {
+        return false;
+    }
+    $brands = array_map(fn ($i) => upper(trim((string) $i['brand'])), $g);
+    // mesma marca repetida, ou algum sem marca (nao da para saber se e outro pneu)
+    return count($brands) !== count(array_unique($brands)) || in_array('', $brands, true);
+}));
+$noMeasure = $cat === 'pneu' ? array_values(array_filter($all, fn ($i) => !$i['width'] || !$i['profile'] || !$i['rim'])) : [];
+// 2) tudo o que fez o estoque subir nos ultimos 60 dias (entradas), por tipo
+$ins = Database::all(
+    "SELECT m.product_id, p.name, p.brand, p.condition_type, p.owner, m.type, m.quantity, m.reason, m.sale_id, m.created_at
+     FROM stock_movements m JOIN products p ON p.id = m.product_id
+     WHERE p.category = ? AND m.created_at >= DATE_SUB(NOW(), INTERVAL 60 DAY)
+       AND ((m.type = 'in' AND m.quantity > 0) OR (m.type = 'adjust' AND m.quantity > 0))
+     ORDER BY m.id DESC LIMIT 300",
+    [$cat]
+);
+$kind = function (string $r): string {
+    $r = mb_strtolower($r);
+    return match (true) {
+        str_contains($r, 'inicial') => 'Cadastro com estoque inicial',
+        str_contains($r, 'apagada') => 'Venda apagada (voltou ao estoque)',
+        str_contains($r, 'troca') => 'Troca (usado recebido)',
+        str_contains($r, 'devolv') || str_contains($r, 'emprest') => 'Empréstimo / devolução',
+        str_contains($r, 'invent') => 'Inventário',
+        str_contains($r, 'editad') || str_contains($r, 'edicao') => 'Venda editada',
+        default => 'Ajuste manual / entrada',
+    };
+};
+$insBy = [];
+foreach ($ins as $m) {
+    $k = $kind((string) $m['reason']);
+    $insBy[$k]['q'] = ($insBy[$k]['q'] ?? 0) + (int) $m['quantity'];
+    $insBy[$k]['rows'][] = $m;
+}
+uasort($insBy, fn ($a, $b) => $b['q'] <=> $a['q']);
+
 $total = array_sum(array_map(fn ($i) => (int) $i['stock'], $items));
 $byCond = [];
 foreach ($items as $i) {
@@ -95,6 +154,33 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
   <div><span>Diferença</span><b id="inv-diff">—</b><small id="inv-diffn">itens que não batem: 0</small></div>
 </div>
 <?php if ($inactive > 0): ?><p class="small" style="margin:0 0 10px">⚠ Há <b><?= $inactive ?></b> <?= e($unit) ?> em produtos <b>desativados</b>, que não entram nesta lista nem no total do estoque.</p><?php endif; ?>
+
+<div class="card inv-tips">
+  <h2>Pistas da diferença</h2>
+  <p class="sub">Onde normalmente aparece estoque a mais no sistema. Confira estes itens primeiro na hora de recontar.</p>
+
+  <h3>1. Possíveis cadastros duplicados <span class="tag <?= $dups ? 'red' : 'green' ?>"><?= count($dups) ?></span></h3>
+  <?php if (!$dups): ?><p class="small muted">Nenhum cadastro repetido encontrado (mesma medida, mesma marca, mesma condição e mesmo dono).</p><?php endif; ?>
+  <?php foreach ($dups as $g): ?>
+    <div class="inv-dup"><?php foreach ($g as $i): ?><div><a href="<?= e(url('estoque', ['edit' => $i['id']])) ?>#form"><b><?= e($i['name']) ?></b></a> <?= $i['brand'] ? '<span class="tag">' . e($i['brand']) . '</span>' : '<span class="tag warn">sem marca</span>' ?> <span class="small muted"><?= e($i['condition_type']) ?> · <?= e($i['owner']) ?> · cadastrado em <?= e(date('d/m/Y', strtotime($i['created_at']))) ?> · código #<?= (int) $i['id'] ?></span> <b class="inv-q"><?= (int) $i['stock'] ?> no sistema</b></div><?php endforeach; ?>
+      <p class="small" style="margin:4px 0 0">Se for o mesmo pneu, some as quantidades em um só (ajuste) e desative o outro.</p></div>
+  <?php endforeach; ?>
+
+  <?php if ($cat === 'pneu'): ?>
+  <h3>2. Pneus cadastrados sem medida <span class="tag <?= $noMeasure ? 'warn' : 'green' ?>"><?= count($noMeasure) ?></span></h3>
+  <?php if (!$noMeasure): ?><p class="small muted">Todos os pneus têm largura, perfil e aro preenchidos.</p><?php else: ?><p class="small">Estes não aparecem na busca por medida do PDV, então podem ter sido vendidos usando outro cadastro, e o estoque deles nunca baixa:</p>
+  <?php foreach ($noMeasure as $i): ?><div class="small"><a href="<?= e(url('estoque', ['edit' => $i['id']])) ?>#form"><b><?= e($i['name']) ?></b></a> <?= e($i['brand'] ?? '') ?> · <?= e($i['condition_type']) ?> · <?= e($i['owner']) ?> · <b><?= (int) $i['stock'] ?> no sistema</b></div><?php endforeach; endif; ?>
+  <?php endif; ?>
+
+  <h3><?= $cat === 'pneu' ? '3' : '2' ?>. O que fez o estoque subir nos últimos 60 dias</h3>
+  <?php if (!$insBy): ?><p class="small muted">Nenhuma entrada no período.</p><?php endif; ?>
+  <?php foreach ($insBy as $k => $g): ?>
+    <details class="inv-in-g"><summary><b><?= e($k) ?></b> <span class="tag">+<?= (int) $g['q'] ?></span> <span class="small muted"><?= count($g['rows']) ?> lançamento(s)</span></summary>
+      <?php foreach ($g['rows'] as $m): ?><div class="small"><span class="muted"><?= e(date('d/m H:i', strtotime($m['created_at']))) ?></span> <b class="up">+<?= (int) $m['quantity'] ?></b> <?= e($m['name']) ?> <?= e((string) $m['brand']) ?> (<?= e($m['condition_type']) ?>, <?= e($m['owner']) ?>) · <?= e((string) $m['reason']) ?><?php if ($m['sale_id']): ?> · <a href="<?= e(url('vendas', ['id' => $m['sale_id']])) ?>">venda #<?= (int) $m['sale_id'] ?></a><?php endif; ?></div><?php endforeach; ?>
+    </details>
+  <?php endforeach; ?>
+  <p class="small muted" style="margin-top:10px">Cadastros com estoque inicial e ajustes manuais são onde mais acontece de entrar quantidade a mais. Trocas e vendas apagadas devolvem pneus ao sistema: confira se esses pneus realmente estão na loja.</p>
+</div>
 
 <form method="post" class="card" id="inv-form">
   <?= App\Csrf::field() ?><input type="hidden" name="action" value="apply">
@@ -131,6 +217,7 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
 .inv-wrap{overflow-x:auto}.inv{width:100%;border-collapse:collapse}.inv th,.inv td{padding:8px 6px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
 .inv .num{text-align:right;white-space:nowrap}.inv-in{width:80px;text-align:right}
 .inv-h summary{cursor:pointer;margin-top:4px}.inv-h div{margin:3px 0 0 10px}.inv .up{color:#15803d}.inv .down{color:#b91c1c}
+.inv-tips h3{font-size:15px;margin:16px 0 6px}.inv-dup{border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:8px 10px;margin:6px 0}.inv-dup>div{margin:2px 0}.inv-q{float:right}.inv-in-g{margin:6px 0}.inv-in-g summary{cursor:pointer}.inv-in-g div{margin:3px 0 0 12px}
 .inv-sec td{background:#f4f4f2;font-weight:700;font-size:13px;padding:10px 6px}.inv-grp .small{opacity:.7;margin-left:4px}.o-neto{background:#ffd21a;color:#111;border-radius:5px;padding:0 5px;font-size:11px}.o-other{background:#1f4fa5;color:#fff;border-radius:5px;padding:0 5px;font-size:11px}
 .inv-row.bad{background:#fff7ed}.inv-d.neg{color:#b91c1c;font-weight:800}.inv-d.pos{color:#1d4ed8;font-weight:800}.inv-d.ok{color:#15803d;font-weight:700}
 @media(max-width:700px){.inv-sum{grid-template-columns:1fr}}
