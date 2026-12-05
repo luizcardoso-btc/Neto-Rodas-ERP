@@ -98,6 +98,29 @@ $dups = array_values(array_filter($bucket, function ($g) {
     // mesma marca repetida, ou algum sem marca (nao da para saber se e outro pneu)
     return count($brands) !== count(array_unique($brands)) || in_array('', $brands, true);
 }));
+// cadastros suspeitos (com estoque): teste, sem marca, sem preco/custo, nome fora do padrao, nunca movimentado
+$sus = [];
+$moved = [];
+foreach (Database::all("SELECT m.product_id, COUNT(*) n, SUM(m.sale_id IS NOT NULL) vendas FROM stock_movements m JOIN products p ON p.id = m.product_id WHERE p.category = ? GROUP BY m.product_id", [$cat]) as $r) {
+    $moved[(int) $r['product_id']] = $r;
+}
+foreach (Database::all("SELECT * FROM products WHERE active = 1 AND category = ? AND stock > 0" . ($cond !== '' ? ' AND condition_type = ' . Database::pdo()->quote($cond) : '') . ($dono !== '' ? ' AND owner = ' . Database::pdo()->quote($dono) : '') . ' ORDER BY id DESC', [$cat]) as $i) {
+    $why = [];
+    $nm = upper((string) $i['name'] . ' ' . $i['brand'] . ' ' . $i['description']);
+    if (preg_match('/\b(TESTE?|TEST|EXEMPLO|ASDF|XXX)\b/', $nm)) { $why[] = 'parece cadastro de teste'; }
+    if ($cat !== 'parafuso' && trim((string) $i['brand']) === '' && !preg_match('/JOGO DE RODA/', upper((string) $i['name']))) { $why[] = 'sem marca'; }
+    if ($cat === 'pneu' && (!$i['width'] || !$i['profile'] || !$i['rim'])) { $why[] = 'sem medida (largura/perfil/aro)'; }
+    if ((float) $i['price'] <= 0) { $why[] = 'sem preço de venda'; }
+    if ((float) $i['cost_price'] <= 0) { $why[] = 'sem custo'; }
+    $mv = $moved[(int) $i['id']] ?? null;
+    if (!$mv || !(int) $mv['vendas']) { $why[] = 'nunca saiu numa venda'; }
+    if ((int) $i['stock'] === 1) { $why[] = 'só 1 no sistema'; }
+    if (count($why) >= 2 || in_array('parece cadastro de teste', $why, true)) {
+        $i['why'] = $why;
+        $sus[] = $i;
+    }
+}
+usort($sus, fn ($a, $b) => count($b['why']) <=> count($a['why']));
 $noMeasure = $cat === 'pneu' ? array_values(array_filter($all, fn ($i) => !$i['width'] || !$i['profile'] || !$i['rim'])) : [];
 // 2) tudo o que fez o estoque subir nos ultimos 60 dias (entradas), por tipo
 $ins = Database::all(
@@ -159,6 +182,10 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
   <h2>Pistas da diferença</h2>
   <p class="sub">Onde normalmente aparece estoque a mais no sistema. Confira estes itens primeiro na hora de recontar.</p>
 
+  <h3>0. Cadastros suspeitos <span class="tag <?= $sus ? 'warn' : 'green' ?>"><?= count($sus) ?></span> <span class="small muted">(no grupo escolhido acima, só os que têm estoque)</span></h3>
+  <?php if (!$sus): ?><p class="small muted">Nenhum cadastro com sinais de erro.</p><?php endif; ?>
+  <?php foreach (array_slice($sus, 0, 40) as $i): ?><div class="inv-sus"><a href="<?= e(url('estoque', ['edit' => $i['id']])) ?>#form"><b><?= e($i['name']) ?></b></a> <?= $i['brand'] ? '<span class="tag">' . e($i['brand']) . '</span>' : '' ?> <span class="small muted"><?= e($i['condition_type']) ?> · <?= e($i['owner']) ?> · cadastrado em <?= e(date('d/m/Y', strtotime($i['created_at']))) ?> · #<?= (int) $i['id'] ?></span> <b class="inv-q"><?= (int) $i['stock'] ?> no sistema</b><div class="small"><?php foreach ($i['why'] as $w): ?><span class="tag <?= $w === 'parece cadastro de teste' ? 'red' : 'warn' ?>"><?= e($w) ?></span> <?php endforeach; ?></div></div><?php endforeach; ?>
+
   <h3>1. Possíveis cadastros duplicados <span class="tag <?= $dups ? 'red' : 'green' ?>"><?= count($dups) ?></span></h3>
   <?php if (!$dups): ?><p class="small muted">Nenhum cadastro repetido encontrado (mesma medida, mesma marca, mesma condição e mesmo dono).</p><?php endif; ?>
   <?php foreach ($dups as $g): ?>
@@ -217,6 +244,7 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
 .inv-wrap{overflow-x:auto}.inv{width:100%;border-collapse:collapse}.inv th,.inv td{padding:8px 6px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
 .inv .num{text-align:right;white-space:nowrap}.inv-in{width:80px;text-align:right}
 .inv-h summary{cursor:pointer;margin-top:4px}.inv-h div{margin:3px 0 0 10px}.inv .up{color:#15803d}.inv .down{color:#b91c1c}
+.inv-sus{border-bottom:1px dashed #eee;padding:6px 0}.inv-sus .tag{font-size:11px}
 .inv-tips h3{font-size:15px;margin:16px 0 6px}.inv-dup{border:1px solid #fde68a;background:#fffbeb;border-radius:10px;padding:8px 10px;margin:6px 0}.inv-dup>div{margin:2px 0}.inv-q{float:right}.inv-in-g{margin:6px 0}.inv-in-g summary{cursor:pointer}.inv-in-g div{margin:3px 0 0 12px}
 .inv-sec td{background:#f4f4f2;font-weight:700;font-size:13px;padding:10px 6px}.inv-grp .small{opacity:.7;margin-left:4px}.o-neto{background:#ffd21a;color:#111;border-radius:5px;padding:0 5px;font-size:11px}.o-other{background:#1f4fa5;color:#fff;border-radius:5px;padding:0 5px;font-size:11px}
 .inv-row.bad{background:#fff7ed}.inv-d.neg{color:#b91c1c;font-weight:800}.inv-d.pos{color:#1d4ed8;font-weight:800}.inv-d.ok{color:#15803d;font-weight:700}
