@@ -5,6 +5,9 @@ use App\Database;
 // diferenca e permite acertar o estoque de uma vez (fica registrado como "Inventario").
 $cats = ['roda' => 'Rodas', 'pneu' => 'Pneus', 'parafuso' => 'Parafusos'];
 $cat = array_key_exists($_GET['cat'] ?? '', $cats) ? $_GET['cat'] : 'roda';
+$cond = in_array($_GET['cond'] ?? '', ['novo', 'usado', 'atacado'], true) ? $_GET['cond'] : '';
+$dono = upper(trim((string) ($_GET['dono'] ?? '')));
+$keep = fn (array $x = []) => url('inventario', array_merge(['cat' => $cat, 'cond' => $cond, 'dono' => $dono], $x));
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'apply') {
     $counted = (array) ($_POST['count'] ?? []);
@@ -35,12 +38,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'apply
         throw $e;
     }
     flash('ok', $n ? "Estoque acertado em $n item(ns). Cada acerto ficou no historico como \"Inventario\"." : 'Nada para acertar: a contagem bate com o sistema.');
-    redirect(url('inventario', ['cat' => $cat]));
+    redirect($keep());
 }
 
+$w = 'active = 1 AND category = ?';
+$a = [$cat];
+if ($cond !== '') { $w .= ' AND condition_type = ?'; $a[] = $cond; }
+if ($dono !== '') { $w .= ' AND owner = ?'; $a[] = $dono; }
 $items = Database::all(
     "SELECT id, name, brand, condition_type, owner, no_invoice, location, rim, stock FROM products
-     WHERE active = 1 AND category = ? ORDER BY condition_type, owner = 'NETO' DESC, owner, name, brand",
+     WHERE $w ORDER BY owner = 'NETO' DESC, owner, FIELD(condition_type, 'novo', 'usado', 'atacado'), name, brand",
+    $a
+);
+// grupos (dono + condicao) com total, para os botoes
+$groups = Database::all(
+    "SELECT owner, condition_type c, COUNT(*) n, COALESCE(SUM(stock),0) q FROM products WHERE active = 1 AND category = ?
+     GROUP BY owner, condition_type ORDER BY owner = 'NETO' DESC, owner, FIELD(condition_type, 'novo', 'usado', 'atacado')",
     [$cat]
 );
 $inactive = (int) Database::value('SELECT COALESCE(SUM(stock),0) FROM products WHERE active = 0 AND category = ?', [$cat]);
@@ -66,8 +79,14 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
 <section class="hero slim"><div><h1>Inventário</h1><p>Digite o que vocês contaram (o caderno) ao lado de cada item. O sistema mostra a diferença na hora e o histórico de cada item que não bate.</p></div>
   <a class="btn ghost sm" href="<?= e(url('estoque')) ?>">Voltar ao estoque</a></section>
 
-<div class="fin-tabs" style="margin:0 0 12px">
+<div class="fin-tabs" style="margin:0 0 8px">
   <?php foreach ($cats as $k => $l): ?><a class="pill <?= $cat === $k ? 'on' : '' ?>" href="<?= e(url('inventario', ['cat' => $k])) ?>"><?= e($l) ?></a><?php endforeach; ?>
+</div>
+<div class="fin-tabs inv-grp" style="margin:0 0 12px">
+  <a class="pill <?= $cond === '' && $dono === '' ? 'on' : '' ?>" href="<?= e(url('inventario', ['cat' => $cat])) ?>">Todos</a>
+  <?php foreach ($groups as $g): $lbl = mb_strtolower($cats[$cat]) . ' ' . ($g['c'] === 'novo' ? ($cat === 'roda' ? 'novas' : 'novos') : ($g['c'] === 'usado' ? ($cat === 'roda' ? 'usadas' : 'usados') : 'atacado')); ?>
+    <a class="pill <?= $cond === $g['c'] && $dono === $g['owner'] ? 'on' : '' ?>" href="<?= e(url('inventario', ['cat' => $cat, 'cond' => $g['c'], 'dono' => $g['owner']])) ?>"><span class="dot <?= $g['c'] === 'usado' ? 'redd' : ($g['c'] === 'atacado' ? 'orangd' : 'greend') ?>"></span><?= e(ucfirst($lbl)) ?> <b class="<?= $g['owner'] === 'NETO' ? 'o-neto' : 'o-other' ?>"><?= e($g['owner']) ?></b> <span class="small"><?= (int) $g['q'] ?></span></a>
+  <?php endforeach; ?>
 </div>
 
 <div class="inv-sum card">
@@ -86,8 +105,10 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
   <div class="inv-wrap"><table class="inv">
     <thead><tr><th>Item</th><th class="num">Sistema</th><th class="num">Contado</th><th class="num">Diferença</th></tr></thead>
     <tbody>
-    <?php foreach ($items as $i): $mv = $moves[$i['id']] ?? []; ?>
-      <tr class="inv-row" data-sys="<?= (int) $i['stock'] ?>" data-t="<?= e(upper($i['name'] . ' ' . $i['brand'] . ' R' . $i['rim'] . ' ' . $i['owner'])) ?>">
+    <?php $sec = null; foreach ($items as $i): $mv = $moves[$i['id']] ?? []; $k = $i['owner'] . '|' . $i['condition_type']; if ($k !== $sec): $sec = $k; $sq = 0; foreach ($items as $j) { if ($j['owner'] . '|' . $j['condition_type'] === $k) { $sq += (int) $j['stock']; } } ?>
+      <tr class="inv-sec" data-sec="<?= e($k) ?>"><td colspan="4"><?= e(ucfirst(mb_strtolower($cats[$cat]))) ?> <?= e($i['condition_type'] === 'novo' ? ($cat === 'roda' ? 'novas' : 'novos') : ($i['condition_type'] === 'usado' ? ($cat === 'roda' ? 'usadas' : 'usados') : 'atacado')) ?> · <b><?= e($i['owner']) ?></b> <span class="muted">· <?= $sq ?> no sistema</span></td></tr>
+    <?php endif; ?>
+      <tr class="inv-row" data-sec="<?= e($k) ?>" data-sys="<?= (int) $i['stock'] ?>" data-t="<?= e(upper($i['name'] . ' ' . $i['brand'] . ' R' . $i['rim'] . ' ' . $i['owner'])) ?>">
         <td><b><?= e($i['name']) ?></b> <span class="tag <?= $i['condition_type'] === 'usado' ? 'warn' : ($i['condition_type'] === 'atacado' ? 'orange' : 'green') ?>"><?= e($i['condition_type']) ?></span><?= $i['owner'] !== 'NETO' ? ' <span class="tag own-other">' . e($i['owner']) . '</span>' : '' ?><?= $i['brand'] && !str_contains(upper($i['name']), upper((string) $i['brand'])) ? ' <span class="tag">' . e($i['brand']) . '</span>' : '' ?>
           <?php if ($mv): ?><details class="inv-h"><summary class="small">histórico (últimos 120 dias)</summary>
             <?php foreach ($mv as $m): ?><div class="small"><span class="muted"><?= e(date('d/m H:i', strtotime($m['created_at']))) ?></span> <b class="<?= $m['quantity'] > 0 && $m['type'] !== 'out' ? 'up' : 'down' ?>"><?= $m['type'] === 'out' ? '-' . abs((int) $m['quantity']) : ($m['quantity'] > 0 ? '+' : '') . (int) $m['quantity'] ?></b> <?= e((string) $m['reason']) ?><?php if ($m['sale_id']): ?> · <a href="<?= e(url('vendas', ['id' => $m['sale_id']])) ?>">venda #<?= (int) $m['sale_id'] ?></a><?php endif; ?></div><?php endforeach; ?>
@@ -110,6 +131,7 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
 .inv-wrap{overflow-x:auto}.inv{width:100%;border-collapse:collapse}.inv th,.inv td{padding:8px 6px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
 .inv .num{text-align:right;white-space:nowrap}.inv-in{width:80px;text-align:right}
 .inv-h summary{cursor:pointer;margin-top:4px}.inv-h div{margin:3px 0 0 10px}.inv .up{color:#15803d}.inv .down{color:#b91c1c}
+.inv-sec td{background:#f4f4f2;font-weight:700;font-size:13px;padding:10px 6px}.inv-grp .small{opacity:.7;margin-left:4px}.o-neto{background:#ffd21a;color:#111;border-radius:5px;padding:0 5px;font-size:11px}.o-other{background:#1f4fa5;color:#fff;border-radius:5px;padding:0 5px;font-size:11px}
 .inv-row.bad{background:#fff7ed}.inv-d.neg{color:#b91c1c;font-weight:800}.inv-d.pos{color:#1d4ed8;font-weight:800}.inv-d.ok{color:#15803d;font-weight:700}
 @media(max-width:700px){.inv-sum{grid-template-columns:1fr}}
 </style>
@@ -136,6 +158,7 @@ $unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
   function filter() {
     const t = q.value.toUpperCase().trim().split(/\s+/).filter(Boolean);
     rows.forEach((r) => { r.hidden = (only.checked && !r.classList.contains('bad')) || !t.every((w) => r.dataset.t.includes(w)); });
+    document.querySelectorAll('.inv-sec').forEach((s) => { s.hidden = !rows.some((r) => r.dataset.sec === s.dataset.sec && !r.hidden); });
   }
   rows.forEach((r) => r.querySelector('.inv-in').addEventListener('input', calc));
   only.addEventListener('change', filter); q.addEventListener('input', filter);
