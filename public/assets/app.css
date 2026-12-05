@@ -545,3 +545,39 @@ html.money-off .main input[inputmode=decimal]:not(:focus){color:transparent;text
 .fin-kpis .kpi.final.own-k.ok-n{border-color:#ffd21a;background:#fffbea}
 .fin-kpis .kpi.final.own-k.ok-h{border-color:#1f4fa5;background:#eef3ff}
 .own-k span b{font-weight:900}
+/* alinhamento geral: nada de tela "larga" no celular */
+.cols>*,.two>*,.row>*,.grid>*,.fin-kpis>*,.own-grid>*,.cat-grid>*{min-width:0}
+.cols-pdv{grid-template-columns:minmax(0,1fr) 320px}
+select,input,textarea{max-width:100%}
+input[type=date],input[type=datetime-local],input[type=month]{min-width:0;width:100%;display:block;-webkit-appearance:none;appearance:none;min-height:46px}
+.main table{max-width:100%}
+@media(max-width:900px){
+  .cols,.cols-pdv{grid-template-columns:minmax(0,1fr)!important}
+  .main{overflow-x:hidden}
+  .fin-tabs,.fin-periods{gap:6px}
+}
+/* celular: topo compacto, cartoes em 2 colunas, botoes alinhados */
+@media(max-width:900px){
+  .side{display:grid!important;grid-template-columns:auto 1fr auto;align-items:center;gap:6px 12px;padding:10px 14px!important;position:sticky!important;top:0;z-index:40;border-bottom:3px solid var(--brand)}
+  .side .brand-logo img{width:96px!important}
+  .side .co{display:none}
+  .side .top-toggle{position:static!important;grid-column:3;grid-row:1}
+  .side .who{grid-column:2;grid-row:1;margin:0!important;padding:6px 10px;background:transparent;display:flex;gap:10px;align-items:center;justify-content:flex-end;font-size:12px}
+  .side .who b{display:inline;color:#cbd5e1}
+  .side nav{grid-column:1/-1}
+  .side.open nav{display:grid!important;grid-template-columns:1fr 1fr;gap:4px;padding-top:6px}
+  .side nav a{padding:10px 12px}
+  .hero,.hero.slim{flex-direction:column;align-items:stretch;gap:10px}
+  .hero .actions,.hero>.btn{display:flex;flex-wrap:wrap;gap:8px;justify-content:flex-start}
+  .stock-dots{grid-template-columns:1fr 1fr 1fr;gap:8px}
+  .sd{flex-direction:column;align-items:flex-start;gap:6px;padding:10px 12px}
+  .sd .dot{width:14px;height:14px}
+  .sd span{font-size:11px}.sd strong{font-size:22px}.sd small{font-size:10px;line-height:1.25}
+  .kpis{grid-template-columns:1fr 1fr;gap:10px}
+  .kpi{padding:12px 14px}
+  .kpi strong{font-size:20px}
+  .card{padding:16px}
+  .money-eye{bottom:14px;right:14px}
+}
+@media(max-width:380px){.stock-dots{grid-template-columns:1fr 1fr}}
+.money-eye{top:auto;bottom:18px;right:18px}

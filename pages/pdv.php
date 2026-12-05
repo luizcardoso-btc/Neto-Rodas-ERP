@@ -18,7 +18,7 @@ $recent = Database::all(
 );
 ?>
 <section class="hero slim"><div><h1>PDV</h1><p>Registre a venda no balcao: cliente, itens e forma de pagamento.</p></div></section>
-<div class="cols" style="grid-template-columns:1fr 320px">
+<div class="cols cols-pdv">
   <div><?php require __DIR__ . '/_sale_form.php'; ?></div>
   <div style="display:grid;gap:16px;align-content:start">
   <div class="card"><h2>Ultimas vendas</h2>
