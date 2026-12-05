@@ -201,6 +201,47 @@ function fin_kpis(array $s, string $base): void
   </div>
 <?php }
 
+function fin_owner_balance(array $range): void
+{
+    $rows = Finance::byOwner($range['from'], $range['to']);
+    $wk = Finance::range('7d');
+    $mo = Finance::range('mes');
+    $cmp = [];
+    foreach (['wk' => $wk, 'mo' => $mo] as $k => $r) {
+        foreach (Finance::byOwner($r['from'], $r['to']) as $x) {
+            $cmp[$x['owner']][$x['grp']][$k] = $x;
+        }
+    }
+    $by = [];
+    foreach ($rows as $r) {
+        $by[$r['owner']][] = $r;
+    }
+    $owners = array_unique(array_merge(array_keys($by), array_keys($cmp)));
+    usort($owners, fn ($a, $b) => ($b === 'NETO') <=> ($a === 'NETO') ?: strcmp($a, $b)); ?>
+  <div class="card own-bal">
+    <h2>Balanço por dono do estoque</h2>
+    <p class="sub">O que cada um vendeu de <b>pneu novo, pneu usado e rodas</b> no período escolhido acima (<?= e(fmt_date($range['from'])) ?> a <?= e(fmt_date($range['to'])) ?>). Receita e custo pelo valor dos itens vendidos; o lucro aqui é antes de taxas de cartão, impostos e despesas da loja.</p>
+    <?php if (!$owners): ?><p class="muted">Nenhuma venda no período.</p><?php endif; ?>
+    <div class="own-grid">
+    <?php foreach ($owners as $o): $list = $by[$o] ?? []; $t = ['qty' => 0, 'revenue' => 0, 'cost' => 0, 'profit' => 0]; foreach ($list as $r) { foreach ($t as $k => $_) { $t[$k] += $r[$k]; } } ?>
+      <div class="own-box <?= $o === 'NETO' ? 'o-n' : 'o-h' ?>">
+        <h3><?= e($o) ?></h3>
+        <table><thead><tr><th>Tipo</th><th class="num">Qtd</th><th class="num">Receita</th><th class="num">Custo</th><th class="num">Lucro bruto</th></tr></thead><tbody>
+        <?php foreach ($list as $r): ?><tr><td><?= e($r['grp']) ?></td><td class="num"><?= (int) $r['qty'] ?></td><td class="num"><?= money($r['revenue']) ?></td><td class="num"><?= money($r['cost']) ?></td><td class="num <?= $r['profit'] < 0 ? 'neg-t' : 'ok' ?>"><?= money($r['profit']) ?></td></tr><?php endforeach; ?>
+        <?php if (!$list): ?><tr><td colspan="5" class="muted">Sem vendas no período.</td></tr><?php endif; ?>
+        </tbody><tfoot><tr><td><b>Total <?= e($o) ?></b></td><td class="num"><b><?= (int) $t['qty'] ?></b></td><td class="num"><b><?= money($t['revenue']) ?></b></td><td class="num"><b><?= money($t['cost']) ?></b></td><td class="num"><b><?= money($t['profit']) ?></b></td></tr></tfoot></table>
+        <?php if (!empty($cmp[$o])): ?>
+        <div class="own-cmp"><b class="small">Semana x mês</b>
+          <table><thead><tr><th></th><th class="num">7 dias</th><th class="num">Este mês</th></tr></thead><tbody>
+          <?php foreach ($cmp[$o] as $g => $v): ?><tr><td><?= e($g) ?></td><td class="num"><?= isset($v['wk']) ? (int) $v['wk']['qty'] . ' · ' . money($v['wk']['revenue']) : '—' ?></td><td class="num"><?= isset($v['mo']) ? (int) $v['mo']['qty'] . ' · ' . money($v['mo']['revenue']) : '—' ?></td></tr><?php endforeach; ?>
+          </tbody></table></div>
+        <?php endif; ?>
+      </div>
+    <?php endforeach; ?>
+    </div>
+  </div>
+<?php }
+
 function fin_alerts(array $alerts, int $limit = 99): void
 {
     $dot = ['red' => '🔴', 'orange' => '🟠', 'blue' => '🔵', 'green' => '🟢']; ?>
@@ -239,7 +280,7 @@ function fin_table(array $rows, string $table, bool $hasCustomer, string $tab): 
 <div class="fin-tabs"><?php foreach (FIN_TABS as $k => $l): ?><a class="pill <?= $k === $tab ? 'dark' : '' ?>" href="<?= e(url('financeiro', ['tab' => $k, 'p' => $pkey, 'cm' => $cm])) ?>"><?= e($l) ?></a><?php endforeach; ?></div>
 
 <?php if ($tab === 'resumo'): ?>
-  <?php fin_period_bar($tab, $pkey, $cm, $range); fin_kpis($s, ''); ?>
+  <?php fin_period_bar($tab, $pkey, $cm, $range); fin_kpis($s, ''); fin_owner_balance($range); ?>
   <div class="card"><h2>🧮 Alertas do contador</h2><p class="sub">O contador virtual confere vendas, contas, impostos, estoque e repasses e avisa o que merece atenção.</p>
     <?php fin_alerts(Finance::alerts($s)); ?></div>
   <?php

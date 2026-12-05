@@ -35,6 +35,35 @@ final class Finance
         return "$col >= ? AND $col < DATE_ADD(?, INTERVAL 1 DAY)";
     }
 
+    /**
+     * Balanco por dono do estoque (NETO, HEBERT...) e tipo de produto, no periodo: quantidade, receita,
+     * custo e lucro bruto dos itens vendidos (valor dos itens, antes de taxas e despesas).
+     * @return list<array{owner:string,grp:string,qty:int,revenue:float,cost:float,profit:float}>
+     */
+    public static function byOwner(string $from, string $to): array
+    {
+        $rows = Database::all(
+            "SELECT p.owner,
+               CASE WHEN p.category = 'pneu' AND p.condition_type = 'usado' THEN 'Pneu usado'
+                    WHEN p.category = 'pneu' AND p.condition_type = 'atacado' THEN 'Pneu atacado'
+                    WHEN p.category = 'pneu' THEN 'Pneu novo'
+                    WHEN p.category = 'roda' AND p.condition_type = 'usado' THEN 'Roda usada'
+                    WHEN p.category = 'roda' THEN 'Roda nova'
+                    WHEN p.category = 'parafuso' THEN 'Parafusos'
+                    ELSE 'Servicos e outros' END grp,
+               SUM(i.quantity) qty, SUM(i.quantity * i.unit_price) revenue, SUM(i.quantity * i.unit_cost) cost
+             FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
+             WHERE " . self::dateRange('s.created_at') . "
+             GROUP BY p.owner, grp
+             ORDER BY p.owner = 'NETO' DESC, p.owner, FIELD(grp, 'Pneu novo', 'Pneu usado', 'Pneu atacado', 'Roda nova', 'Roda usada', 'Parafusos', 'Servicos e outros')",
+            [$from, $to]
+        );
+        return array_map(fn ($r) => [
+            'owner' => (string) $r['owner'], 'grp' => (string) $r['grp'], 'qty' => (int) $r['qty'],
+            'revenue' => (float) $r['revenue'], 'cost' => (float) $r['cost'], 'profit' => (float) $r['revenue'] - (float) $r['cost'],
+        ], $rows);
+    }
+
     /** @return array<string,mixed> */
     public static function summary(string $from, string $to, int $days): array
     {

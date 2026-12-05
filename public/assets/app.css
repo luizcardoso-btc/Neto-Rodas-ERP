@@ -500,3 +500,14 @@ html.money-off .main input[inputmode=decimal]:not(:focus){color:transparent;text
 .own-tag{display:inline-block;font-size:11px;font-weight:800;letter-spacing:.03em;border-radius:6px;padding:1px 6px;background:#ffd21a;color:#111;border:1px solid #e0b800;vertical-align:middle}
 .own-tag.other{background:#1f4fa5;color:#fff}
 .own-tag.sn{background:#fee2e2;color:#b91c1c}
+/* financeiro: balanco por dono */
+.own-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px;margin-top:12px}
+.own-box{border:1px solid var(--line,#e5e7eb);border-radius:16px;padding:14px;border-top:6px solid #ffd21a;overflow-x:auto}
+.own-box.o-h{border-top-color:#1f4fa5}
+.own-box h3{margin:0 0 8px;font-size:18px}
+.own-box table{width:100%;border-collapse:collapse;font-size:14px}
+.own-box th,.own-box td{padding:6px 4px;border-bottom:1px solid #eee;text-align:left;white-space:nowrap}
+.own-box .num{text-align:right}
+.own-box tfoot td{border-top:2px solid #111;border-bottom:0}
+.own-cmp{margin-top:12px;background:#f8f8f6;border-radius:10px;padding:8px}
+.own-cmp table{font-size:13px}
