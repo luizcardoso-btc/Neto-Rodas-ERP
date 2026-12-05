@@ -4,7 +4,7 @@ use App\Database;
 use App\Finance;
 use App\Settings;
 
-const FIN_TABS = ['resumo' => 'Resumo', 'lucro' => 'Lucro estimado', 'despesas' => 'Despesas e impostos', 'credor' => 'Credor', 'receber' => 'A receber', 'custos' => 'Custos e taxas'];
+const FIN_TABS = ['resumo' => 'Resumo', 'lucro' => 'Lucro estimado', 'despesas' => 'Despesas e impostos', 'credor' => 'Credor', 'receber' => 'A receber', 'custos' => 'Custos e taxas', 'historico' => 'Histórico'];
 
 require __DIR__ . '/_receivables_actions.php';
 
@@ -201,13 +201,26 @@ function fin_kpis(array $s, string $base): void
   </div>
 <?php }
 
+function fin_owner_kpis(array $s, array $range): void
+{
+    $op = Finance::ownerProfit($range['from'], $range['to'], $s);
+    if (!$op) {
+        return;
+    } ?>
+  <div class="fin-kpis own-kpis">
+    <?php foreach ($op as $o => $r): $m = $r['revenue'] > 0 ? $r['profit'] / $r['revenue'] * 100 : 0; ?>
+    <div class="kpi final own-k <?= $o === 'NETO' ? 'ok-n' : 'ok-h' ?> <?= $r['profit'] < 0 ? 'neg' : '' ?>"><span>Lucro estimado final <b><?= e($o) ?></b></span><strong class="<?= $r['profit'] < 0 ? 'neg' : 'ok' ?>"><?= money($r['profit']) ?></strong>
+      <small>margem <?= number_format($m, 1, ',', '.') ?>% · vendeu <?= money($r['revenue']) ?><br>lucro dos produtos <?= money($r['item_profit']) ?> − <?= number_format($r['share'] * 100, 0) ?>% das taxas, impostos e despesas (<?= money($r['costs']) ?>)</small></div>
+    <?php endforeach; ?>
+  </div>
+<?php }
+
 function fin_owner_balance(array $range): void
 {
     $rows = Finance::byOwner($range['from'], $range['to']);
-    $wk = Finance::range('7d');
-    $mo = Finance::range('mes');
+    $items = Finance::ownerItems($range['from'], $range['to']);
     $cmp = [];
-    foreach (['wk' => $wk, 'mo' => $mo] as $k => $r) {
+    foreach (['wk' => Finance::range('7d'), 'mo' => Finance::range('mes')] as $k => $r) {
         foreach (Finance::byOwner($r['from'], $r['to']) as $x) {
             $cmp[$x['owner']][$x['grp']][$k] = $x;
         }
@@ -217,28 +230,61 @@ function fin_owner_balance(array $range): void
         $by[$r['owner']][] = $r;
     }
     $owners = array_unique(array_merge(array_keys($by), array_keys($cmp)));
-    usort($owners, fn ($a, $b) => ($b === 'NETO') <=> ($a === 'NETO') ?: strcmp($a, $b)); ?>
+    usort($owners, fn ($a, $b) => ($b === 'NETO') <=> ($a === 'NETO') ?: strcmp($a, $b));
+    $grand = array_sum(array_column($rows, 'revenue'));
+    $tot = [];
+    foreach ($owners as $o) {
+        $t = ['qty' => 0, 'revenue' => 0.0, 'cost' => 0.0, 'profit' => 0.0];
+        foreach ($by[$o] ?? [] as $r) {
+            foreach ($t as $k => $_) {
+                $t[$k] += $r[$k];
+            }
+        }
+        $tot[$o] = $t;
+    }
+    $grpOf = fn (array $i) => $i['category'] === 'pneu' ? ($i['condition_type'] === 'usado' ? 'Pneu usado' : ($i['condition_type'] === 'atacado' ? 'Pneu atacado' : 'Pneu novo')) : ($i['category'] === 'roda' ? ($i['condition_type'] === 'usado' ? 'Roda usada' : 'Roda nova') : ($i['category'] === 'parafuso' ? 'Parafusos' : 'Servicos e outros'));
+    $icon = ['Pneu novo' => '🛞', 'Pneu usado' => '♻️', 'Pneu atacado' => '📦', 'Roda nova' => '⚙️', 'Roda usada' => '🔧', 'Parafusos' => '🔩', 'Servicos e outros' => '🧰'];
+    $pctf = fn ($a, $b) => $b > 0 ? $a / $b * 100 : 0; ?>
   <div class="card own-bal">
     <h2>Balanço por dono do estoque</h2>
-    <p class="sub">O que cada um vendeu de <b>pneu novo, pneu usado e rodas</b> no período escolhido acima (<?= e(fmt_date($range['from'])) ?> a <?= e(fmt_date($range['to'])) ?>). Receita e custo pelo valor dos itens vendidos; o lucro aqui é antes de taxas de cartão, impostos e despesas da loja.</p>
-    <?php if (!$owners): ?><p class="muted">Nenhuma venda no período.</p><?php endif; ?>
+    <p class="sub">O que cada um vendeu de <?= e(fmt_date($range['from'])) ?> a <?= e(fmt_date($range['to'])) ?>, separado por tipo. Receita e custo pelo valor dos itens; o lucro é <b>antes</b> de taxas de cartão, impostos e despesas da loja.</p>
+    <?php if (!$owners): ?><p class="muted">Nenhuma venda no período.</p><?php else: ?>
+    <div class="ob-split" role="img" aria-label="Participação de cada dono na receita">
+      <?php foreach ($owners as $o): $w = $pctf($tot[$o]['revenue'], $grand); if ($w <= 0) continue; ?><i class="<?= $o === 'NETO' ? 'n' : 'h' ?>" style="width:<?= number_format($w, 2, '.', '') ?>%"><span><?= e($o) ?> <?= number_format($w, 0) ?>%</span></i><?php endforeach; ?>
+    </div>
+    <?php endif; ?>
     <div class="own-grid">
-    <?php foreach ($owners as $o): $list = $by[$o] ?? []; $t = ['qty' => 0, 'revenue' => 0, 'cost' => 0, 'profit' => 0]; foreach ($list as $r) { foreach ($t as $k => $_) { $t[$k] += $r[$k]; } } ?>
-      <div class="own-box <?= $o === 'NETO' ? 'o-n' : 'o-h' ?>">
-        <h3><?= e($o) ?></h3>
-        <table><thead><tr><th>Tipo</th><th class="num">Qtd</th><th class="num">Receita</th><th class="num">Custo</th><th class="num">Lucro bruto</th></tr></thead><tbody>
-        <?php foreach ($list as $r): ?><tr><td><?= e($r['grp']) ?></td><td class="num"><?= (int) $r['qty'] ?></td><td class="num"><?= money($r['revenue']) ?></td><td class="num"><?= money($r['cost']) ?></td><td class="num <?= $r['profit'] < 0 ? 'neg-t' : 'ok' ?>"><?= money($r['profit']) ?></td></tr><?php endforeach; ?>
-        <?php if (!$list): ?><tr><td colspan="5" class="muted">Sem vendas no período.</td></tr><?php endif; ?>
-        </tbody><tfoot><tr><td><b>Total <?= e($o) ?></b></td><td class="num"><b><?= (int) $t['qty'] ?></b></td><td class="num"><b><?= money($t['revenue']) ?></b></td><td class="num"><b><?= money($t['cost']) ?></b></td><td class="num"><b><?= money($t['profit']) ?></b></td></tr></tfoot></table>
-        <?php if (!empty($cmp[$o])): ?>
-        <div class="own-cmp"><b class="small">Semana x mês</b>
-          <table><thead><tr><th></th><th class="num">7 dias</th><th class="num">Este mês</th></tr></thead><tbody>
-          <?php foreach ($cmp[$o] as $g => $v): ?><tr><td><?= e($g) ?></td><td class="num"><?= isset($v['wk']) ? (int) $v['wk']['qty'] . ' · ' . money($v['wk']['revenue']) : '—' ?></td><td class="num"><?= isset($v['mo']) ? (int) $v['mo']['qty'] . ' · ' . money($v['mo']['revenue']) : '—' ?></td></tr><?php endforeach; ?>
-          </tbody></table></div>
-        <?php endif; ?>
-      </div>
+    <?php foreach ($owners as $o): $t = $tot[$o]; $list = $by[$o] ?? []; $m = $pctf($t['profit'], $t['revenue']); ?>
+      <section class="ob <?= $o === 'NETO' ? 'ob-n' : 'ob-h' ?>">
+        <header><h3><?= e($o) ?></h3><span><?= number_format($pctf($t['revenue'], $grand), 1, ',', '.') ?>% da receita</span></header>
+        <div class="ob-kpis">
+          <div><small>Vendido</small><b><?= (int) $t['qty'] ?></b><em>itens</em></div>
+          <div><small>Receita</small><b><?= money($t['revenue']) ?></b><em>custo <?= money($t['cost']) ?></em></div>
+          <div class="hl"><small>Lucro bruto</small><b class="<?= $t['profit'] < 0 ? 'neg-t' : '' ?>"><?= money($t['profit']) ?></b><em>margem <?= number_format($m, 1, ',', '.') ?>%</em></div>
+        </div>
+        <?php foreach ($list as $r): $mg = $pctf($r['profit'], $r['revenue']); $sh = $pctf($r['revenue'], $t['revenue']); $wk = $cmp[$o][$r['grp']]['wk'] ?? null; $mo = $cmp[$o][$r['grp']]['mo'] ?? null;
+          $det = array_values(array_filter($items, fn ($i) => $i['owner'] === $o && $grpOf($i) === $r['grp'])); ?>
+          <details class="ob-row">
+            <summary>
+              <span class="ob-ic"><?= $icon[$r['grp']] ?? '•' ?></span>
+              <span class="ob-t"><b><?= e($r['grp']) ?></b><small><?= (int) $r['qty'] ?> un. · ticket <?= money($r['qty'] ? $r['revenue'] / $r['qty'] : 0) ?> · margem <?= number_format($mg, 1, ',', '.') ?>%</small>
+                <span class="ob-bar"><i style="width:<?= number_format(min(100, $sh), 2, '.', '') ?>%"></i></span></span>
+              <span class="ob-v"><b><?= money($r['revenue']) ?></b><small class="<?= $r['profit'] < 0 ? 'neg-t' : 'ok' ?>">lucro <?= money($r['profit']) ?></small></span>
+            </summary>
+            <div class="ob-det">
+              <div class="ob-mini"><span>Custo <b><?= money($r['cost']) ?></b></span><span>7 dias <b><?= $wk ? (int) $wk['qty'] . ' · ' . money($wk['revenue']) : '—' ?></b></span><span>Este mês <b><?= $mo ? (int) $mo['qty'] . ' · ' . money($mo['revenue']) : '—' ?></b></span></div>
+              <table><thead><tr><th>Item</th><th class="num">Qtd</th><th class="num">Receita</th><th class="num">Lucro</th></tr></thead><tbody>
+              <?php foreach (array_slice($det, 0, 30) as $i): ?><tr><td><?= e($i['name']) ?><?= $i['brand'] && !str_contains(upper($i['name']), upper($i['brand'])) ? ' <small class="muted">' . e($i['brand']) . '</small>' : '' ?></td><td class="num"><?= (int) $i['qty'] ?></td><td class="num"><?= money($i['revenue']) ?></td><td class="num"><?= money((float) $i['revenue'] - (float) $i['cost']) ?></td></tr><?php endforeach; ?>
+              </tbody></table>
+              <?php if (count($det) > 30): ?><p class="small muted">+ <?= count($det) - 30 ?> itens</p><?php endif; ?>
+            </div>
+          </details>
+        <?php endforeach; ?>
+        <?php if (!$list): ?><p class="muted small">Sem vendas no período escolhido.</p><?php endif; ?>
+      </section>
     <?php endforeach; ?>
     </div>
+    <p class="small muted" style="margin-top:10px">Toque em cada tipo para ver os itens vendidos e a comparação 7 dias × este mês.</p>
   </div>
 <?php }
 
@@ -280,7 +326,7 @@ function fin_table(array $rows, string $table, bool $hasCustomer, string $tab): 
 <div class="fin-tabs"><?php foreach (FIN_TABS as $k => $l): ?><a class="pill <?= $k === $tab ? 'dark' : '' ?>" href="<?= e(url('financeiro', ['tab' => $k, 'p' => $pkey, 'cm' => $cm])) ?>"><?= e($l) ?></a><?php endforeach; ?></div>
 
 <?php if ($tab === 'resumo'): ?>
-  <?php fin_period_bar($tab, $pkey, $cm, $range); fin_kpis($s, ''); fin_owner_balance($range); ?>
+  <?php fin_period_bar($tab, $pkey, $cm, $range); fin_kpis($s, ''); fin_owner_kpis($s, $range); fin_owner_balance($range); ?>
   <div class="card"><h2>🧮 Alertas do contador</h2><p class="sub">O contador virtual confere vendas, contas, impostos, estoque e repasses e avisa o que merece atenção.</p>
     <?php fin_alerts(Finance::alerts($s)); ?></div>
   <?php
@@ -299,9 +345,33 @@ function fin_table(array $rows, string $table, bool $hasCustomer, string $tab): 
         <div class="tile"><span><?= e($cr['name']) ?> no mês</span><b><?= money($cr['received']) ?></b><small><?= $cr['goal'] > 0 ? 'meta ' . money($cr['goal']) : 'repassado pelos vendedores' ?></small></div>
         <div class="tile"><span>Saldo previsto</span><b><?= money($openAr - $openAp) ?></b><small>a receber − a pagar</small></div>
       </div></div>
-    <div class="card"><h2>Movimentações recentes</h2><p class="sub">Vendas, despesas, impostos, repasses, ajustes e edições.</p>
+    <div class="card"><h2>Movimentações recentes</h2><p class="sub">Vendas, despesas, impostos, repasses, ajustes e edições. <a href="<?= e(url('financeiro', ['tab' => 'historico', 'p' => $pkey])) ?>">Ver histórico completo →</a></p>
       <?php $kinds = ['venda' => ['green', 'venda'], 'despesa' => ['warn', 'despesa'], 'imposto' => ['warn', 'imposto'], 'ativo' => ['blue', 'mercadoria'], 'credor' => ['blue', 'credor'], 'estoque' => ['', 'estoque'], 'edicao' => ['red', 'edição']]; ?>
       <table><tbody><?php foreach (Finance::movements(12) as $m): ?><tr><td><span class="tag <?= $kinds[$m['kind']][0] ?>"><?= e($kinds[$m['kind']][1]) ?></span></td><td><?= e($m['text']) ?><br><span class="small muted"><?= e(fmt_date($m['ts'], true)) ?></span></td><td class="num"><?= $m['amount'] === null ? '' : '<b>' . money($m['amount']) . '</b>' ?></td></tr><?php endforeach; ?></tbody></table></div>
+  </div>
+
+<?php elseif ($tab === 'historico'): ?>
+  <?php fin_period_bar($tab, $pkey, $cm, $range);
+  $hk = array_key_exists($_GET['k'] ?? '', Finance::MOVE_KINDS) ? $_GET['k'] : '';
+  $hp = max(1, (int) ($_GET['hp'] ?? 1));
+  $per = 50;
+  $hist = Finance::movements($per + 1, ($hp - 1) * $per, $range['from'], $range['to'], $hk);
+  $more = count($hist) > $per; $hist = array_slice($hist, 0, $per);
+  $kinds = ['venda' => ['green', 'venda'], 'despesa' => ['warn', 'despesa'], 'imposto' => ['warn', 'imposto'], 'ativo' => ['blue', 'mercadoria'], 'credor' => ['blue', 'credor'], 'estoque' => ['', 'estoque'], 'edicao' => ['red', 'edição'], 'apagada' => ['red', 'venda apagada']]; ?>
+  <div class="card"><h2>Histórico de movimentações</h2><p class="sub">Tudo o que aconteceu na empresa no período escolhido acima, do mais novo para o mais antigo.</p>
+    <div class="fin-tabs" style="margin:10px 0">
+      <a class="pill <?= $hk === '' ? 'dark' : '' ?>" href="<?= e(url('financeiro', ['tab' => 'historico', 'p' => $pkey])) ?>">Tudo</a>
+      <?php foreach (Finance::MOVE_KINDS as $k => $l): ?><a class="pill <?= $hk === $k ? 'dark' : '' ?>" href="<?= e(url('financeiro', ['tab' => 'historico', 'p' => $pkey, 'k' => $k])) ?>"><?= e($l) ?></a><?php endforeach; ?>
+    </div>
+    <table class="hist"><tbody><?php $day = null; foreach ($hist as $m): $d = substr((string) $m['ts'], 0, 10); if ($d !== $day): $day = $d; ?><tr class="hist-day"><td colspan="3"><?= e(fmt_date($d)) ?></td></tr><?php endif; ?>
+      <tr><td><span class="tag <?= $kinds[$m['kind']][0] ?>"><?= e($kinds[$m['kind']][1]) ?></span></td><td><?php if (!empty($m['sale'])): ?><a href="<?= e(url('vendas', ['id' => $m['sale']])) ?>"><?= e($m['text']) ?></a><?php else: ?><?= e($m['text']) ?><?php endif; ?><br><span class="small muted"><?= e(substr((string) $m['ts'], 11, 5)) ?></span></td><td class="num"><?= $m['amount'] === null ? '' : '<b>' . money($m['amount']) . '</b>' ?></td></tr>
+    <?php endforeach; ?>
+    <?php if (!$hist): ?><tr><td colspan="3" class="muted">Nada no período.</td></tr><?php endif; ?></tbody></table>
+    <div class="actions" style="justify-content:space-between;margin-top:12px">
+      <?php if ($hp > 1): ?><a class="btn ghost sm" href="<?= e(url('financeiro', ['tab' => 'historico', 'p' => $pkey, 'k' => $hk, 'hp' => $hp - 1])) ?>">← Mais novos</a><?php else: ?><span></span><?php endif; ?>
+      <span class="small muted">página <?= $hp ?></span>
+      <?php if ($more): ?><a class="btn ghost sm" href="<?= e(url('financeiro', ['tab' => 'historico', 'p' => $pkey, 'k' => $hk, 'hp' => $hp + 1])) ?>">Mais antigos →</a><?php else: ?><span></span><?php endif; ?>
+    </div>
   </div>
 
 <?php elseif ($tab === 'lucro'): ?>

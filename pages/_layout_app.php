@@ -47,6 +47,27 @@ $nav = array_filter(PAGES, fn ($k) => !in_array($k, ['zerar', 'inventario'], tru
   </main>
 </div>
 <script>function navToggle(off) { document.documentElement.classList.toggle('nav-off', off); try { localStorage.setItem('navOff', off ? '1' : '0'); } catch (e) {} window.dispatchEvent(new Event('resize')); }</script>
+<?php if (in_array($page, ['dashboard', 'financeiro'], true)): ?><script>
+// Celular: cada quadro (card com titulo) abre e fecha; fica lembrado. No computador tudo aberto.
+(function () {
+  var key = 'cx:' + <?= json_encode($page) ?> + ':';
+  document.querySelectorAll('.main .card').forEach(function (c, i) {
+    var h = c.querySelector(':scope > h2'); if (!h || c.classList.contains('cx')) return;
+    var id = key + h.textContent.trim().slice(0, 40);
+    c.classList.add('cx');
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'cx-btn'; b.setAttribute('aria-label', 'Abrir ou fechar'); b.innerHTML = '&#9662;';
+    h.appendChild(b);
+    var saved = null; try { saved = localStorage.getItem(id); } catch (e) {}
+    var off = saved === null ? i > 0 : saved === '1';
+    c.classList.toggle('cx-off', off); b.setAttribute('aria-expanded', off ? 'false' : 'true');
+    h.addEventListener('click', function (e) {
+      if (window.innerWidth > 900 || e.target.closest('a,form,select,input')) return;
+      var now = !c.classList.contains('cx-off'); c.classList.toggle('cx-off', now); b.setAttribute('aria-expanded', now ? 'false' : 'true');
+      try { localStorage.setItem(id, now ? '1' : '0'); } catch (e2) {}
+    });
+  });
+})();
+</script><?php endif; ?>
 <?php if ($moneyPage): ?><script>
 // Olho: oculta todos os valores em R$ da tela (fica lembrado neste aparelho)
 (function () {

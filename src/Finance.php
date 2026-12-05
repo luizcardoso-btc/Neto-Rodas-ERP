@@ -287,26 +287,103 @@ final class Finance
         return $out;
     }
 
-    /** Linha do tempo de movimentacoes da empresa (vendas, despesas, repasses, ajustes, edicoes). @return list<array{ts:string,kind:string,text:string,amount:?float}> */
-    public static function movements(int $limit = 12): array
+    /**
+     * Lucro estimado final de cada dono: lucro bruto dos itens dele menos a parte dele nos demais custos da loja
+     * (taxas de cartao, impostos, despesas e folha), dividida pela participacao de cada um na receita.
+     * A soma dos donos da exatamente o lucro estimado final da loja.
+     * @return array<string,array{revenue:float,item_profit:float,share:float,costs:float,profit:float}>
+     */
+    public static function ownerProfit(string $from, string $to, array $summary): array
     {
+        $rows = self::byOwner($from, $to);
+        $rev = [];
+        $ip = [];
+        foreach ($rows as $r) {
+            $rev[$r['owner']] = ($rev[$r['owner']] ?? 0) + $r['revenue'];
+            $ip[$r['owner']] = ($ip[$r['owner']] ?? 0) + $r['profit'];
+        }
+        $totRev = array_sum($rev);
+        $other = array_sum($ip) - (float) $summary['profit']; // tudo que sai alem do custo dos produtos
+        $out = [];
+        foreach ($rev as $o => $v) {
+            $share = $totRev > 0 ? $v / $totRev : 0;
+            $out[$o] = ['revenue' => $v, 'item_profit' => $ip[$o], 'share' => $share, 'costs' => $other * $share, 'profit' => $ip[$o] - $other * $share];
+        }
+        uksort($out, fn ($a, $b) => ($b === 'NETO') <=> ($a === 'NETO') ?: strcmp($a, $b));
+        return $out;
+    }
+
+    /** Itens vendidos por dono e tipo (medida/nome + marca), para o detalhe do balanco. @return list<array<string,mixed>> */
+    public static function ownerItems(string $from, string $to): array
+    {
+        return Database::all(
+            "SELECT p.owner, p.category, p.condition_type, p.name, COALESCE(p.brand, '') brand,
+               SUM(i.quantity) qty, SUM(i.quantity * i.unit_price) revenue, SUM(i.quantity * i.unit_cost) cost
+             FROM sale_items i JOIN sales s ON s.id = i.sale_id JOIN products p ON p.id = i.product_id
+             WHERE " . self::dateRange('s.created_at') . "
+             GROUP BY p.owner, p.category, p.condition_type, p.name, p.brand ORDER BY revenue DESC",
+            [$from, $to]
+        );
+    }
+
+    public const MOVE_KINDS = ['venda' => 'Vendas', 'despesa' => 'Despesas', 'imposto' => 'Impostos', 'ativo' => 'Mercadorias', 'credor' => 'Credor', 'estoque' => 'Ajustes de estoque', 'edicao' => 'Edições de venda', 'apagada' => 'Vendas apagadas'];
+
+    /**
+     * Linha do tempo de movimentacoes da empresa (vendas, despesas, impostos, repasses, ajustes, edicoes e
+     * vendas apagadas), com filtro de periodo e tipo e paginacao (historico completo).
+     * @return list<array{ts:string,kind:string,text:string,amount:?float}>
+     */
+    public static function movements(int $limit = 12, int $offset = 0, ?string $from = null, ?string $to = null, ?string $kind = null): array
+    {
+        $n = $limit + $offset;
+        $want = fn (string $k) => $kind === null || $kind === '' || $kind === $k;
+        $dr = function (string $col) use ($from, $to): array {
+            if (!$from || !$to) {
+                return ['1=1', []];
+            }
+            return [self::dateRange($col), [$from, $to]];
+        };
         $rows = [];
-        foreach (Database::all("SELECT s.id, s.total, s.created_at, CONCAT_WS(' ', c.first_name, c.last_name) cust FROM sales s LEFT JOIN customers c ON c.id = s.customer_id ORDER BY s.id DESC LIMIT $limit") as $r) {
-            $rows[] = ['ts' => $r['created_at'], 'kind' => 'venda', 'text' => 'Venda #' . $r['id'] . ' - ' . ($r['cust'] ?: 'sem cliente'), 'amount' => (float) $r['total']];
+        if ($want('venda')) {
+            [$w, $a] = $dr('s.created_at');
+            foreach (Database::all("SELECT s.id, s.total, s.created_at, CONCAT_WS(' ', c.first_name, c.last_name) cust, sel.name seller FROM sales s LEFT JOIN customers c ON c.id = s.customer_id LEFT JOIN sellers sel ON sel.id = s.seller_id WHERE $w ORDER BY s.created_at DESC, s.id DESC LIMIT $n", $a) as $r) {
+                $rows[] = ['ts' => $r['created_at'], 'kind' => 'venda', 'text' => 'Venda #' . $r['id'] . ' - ' . ($r['cust'] ?: 'sem cliente') . ($r['seller'] ? ' · vendedor ' . $r['seller'] : ''), 'amount' => (float) $r['total'], 'sale' => (int) $r['id']];
+            }
         }
-        foreach (Database::all("SELECT description, amount, kind, paid_at FROM accounts_payable WHERE paid_at IS NOT NULL ORDER BY paid_at DESC LIMIT $limit") as $r) {
-            $rows[] = ['ts' => $r['paid_at'], 'kind' => $r['kind'] === 'imposto' ? 'imposto' : ($r['kind'] === 'ativo' ? 'ativo' : 'despesa'), 'text' => ($r['kind'] === 'imposto' ? 'Imposto pago: ' : ($r['kind'] === 'ativo' ? 'Mercadoria paga: ' : 'Despesa paga: ')) . $r['description'], 'amount' => -(float) $r['amount']];
+        if ($want('despesa') || $want('imposto') || $want('ativo')) {
+            [$w, $a] = $dr('paid_at');
+            $kw = $kind && in_array($kind, ['despesa', 'imposto', 'ativo'], true) ? " AND kind = '$kind'" : '';
+            foreach (Database::all("SELECT description, amount, kind, paid_at FROM accounts_payable WHERE paid_at IS NOT NULL AND $w$kw ORDER BY paid_at DESC LIMIT $n", $a) as $r) {
+                $k = $r['kind'] === 'imposto' ? 'imposto' : ($r['kind'] === 'ativo' ? 'ativo' : 'despesa');
+                $rows[] = ['ts' => $r['paid_at'], 'kind' => $k, 'text' => ($k === 'imposto' ? 'Imposto pago: ' : ($k === 'ativo' ? 'Mercadoria paga: ' : 'Despesa paga: ')) . $r['description'], 'amount' => -(float) $r['amount']];
+            }
         }
-        foreach (Database::all("SELECT c.amount, c.created_at, c.source, c.sale_id, s.name FROM creditor_payments c LEFT JOIN sellers s ON s.id = c.seller_id ORDER BY c.id DESC LIMIT $limit") as $r) {
-            $rows[] = ['ts' => $r['created_at'], 'kind' => 'credor', 'text' => 'Repasse ao credor por ' . ($r['name'] ?: 'vendedor') . ($r['sale_id'] ? ' (venda #' . $r['sale_id'] . ')' : ''), 'amount' => (float) $r['amount']];
+        if ($want('credor')) {
+            [$w, $a] = $dr('c.created_at');
+            foreach (Database::all("SELECT c.amount, c.created_at, c.source, c.sale_id, s.name FROM creditor_payments c LEFT JOIN sellers s ON s.id = c.seller_id WHERE $w ORDER BY c.created_at DESC, c.id DESC LIMIT $n", $a) as $r) {
+                $rows[] = ['ts' => $r['created_at'], 'kind' => 'credor', 'text' => 'Repasse ao credor por ' . ($r['name'] ?: 'vendedor') . ($r['sale_id'] ? ' (venda #' . $r['sale_id'] . ')' : ''), 'amount' => (float) $r['amount']];
+            }
         }
-        foreach (Database::all("SELECT m.quantity, m.created_at, m.reason, p.name FROM stock_movements m JOIN products p ON p.id = m.product_id WHERE m.type = 'adjust' AND m.sale_id IS NULL ORDER BY m.id DESC LIMIT $limit") as $r) {
-            $rows[] = ['ts' => $r['created_at'], 'kind' => 'estoque', 'text' => 'Ajuste de estoque: ' . $r['name'] . ' (' . ((int) $r['quantity'] > 0 ? '+' : '') . (int) $r['quantity'] . ')', 'amount' => null];
+        if ($want('estoque') || $want('apagada')) {
+            [$w, $a] = $dr('m.created_at');
+            if ($want('estoque')) {
+                foreach (Database::all("SELECT m.quantity, m.created_at, m.reason, p.name, p.brand FROM stock_movements m JOIN products p ON p.id = m.product_id WHERE m.type = 'adjust' AND m.sale_id IS NULL AND $w ORDER BY m.created_at DESC, m.id DESC LIMIT $n", $a) as $r) {
+                    $rows[] = ['ts' => $r['created_at'], 'kind' => 'estoque', 'text' => 'Ajuste de estoque: ' . $r['name'] . ($r['brand'] ? ' ' . $r['brand'] : '') . ' (' . ((int) $r['quantity'] > 0 ? '+' : '') . (int) $r['quantity'] . ')' . ($r['reason'] ? ' · ' . $r['reason'] : ''), 'amount' => null];
+                }
+            }
+            if ($want('apagada')) {
+                foreach (Database::all("SELECT MIN(m.created_at) created_at, m.reason, SUM(m.quantity) q FROM stock_movements m WHERE m.reason LIKE 'Venda #% apagada%' AND $w GROUP BY m.reason ORDER BY created_at DESC LIMIT $n", $a) as $r) {
+                    $rows[] = ['ts' => $r['created_at'], 'kind' => 'apagada', 'text' => preg_replace('/\s*\(.*\)$/', '', (string) $r['reason']) . ' (itens voltaram ao estoque)', 'amount' => null];
+                }
+            }
         }
-        foreach (Database::all("SELECT sale_id, username, summary, created_at FROM sale_audit ORDER BY id DESC LIMIT $limit") as $r) {
-            $rows[] = ['ts' => $r['created_at'], 'kind' => 'edicao', 'text' => 'Venda #' . $r['sale_id'] . ' editada por ' . ($r['username'] ?: 'admin'), 'amount' => null];
+        if ($want('edicao')) {
+            [$w, $a] = $dr('created_at');
+            foreach (Database::all("SELECT sale_id, username, summary, created_at FROM sale_audit WHERE $w ORDER BY created_at DESC, id DESC LIMIT $n", $a) as $r) {
+                $rows[] = ['ts' => $r['created_at'], 'kind' => 'edicao', 'text' => 'Venda #' . $r['sale_id'] . ' editada por ' . ($r['username'] ?: 'admin') . ($r['summary'] ? ': ' . mb_substr((string) $r['summary'], 0, 160) : ''), 'amount' => null, 'sale' => (int) $r['sale_id']];
+            }
         }
         usort($rows, fn ($a, $b) => strcmp((string) $b['ts'], (string) $a['ts']));
-        return array_slice($rows, 0, $limit);
+        return array_slice($rows, $offset, $limit);
     }
 }
