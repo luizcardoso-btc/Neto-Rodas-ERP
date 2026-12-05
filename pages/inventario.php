@@ -1,0 +1,145 @@
+<?php
+use App\Database;
+
+// Inventario: compara a contagem fisica (caderno) com o sistema, item por item, mostra o historico de cada
+// diferenca e permite acertar o estoque de uma vez (fica registrado como "Inventario").
+$cats = ['roda' => 'Rodas', 'pneu' => 'Pneus', 'parafuso' => 'Parafusos'];
+$cat = array_key_exists($_GET['cat'] ?? '', $cats) ? $_GET['cat'] : 'roda';
+
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'apply') {
+    $counted = (array) ($_POST['count'] ?? []);
+    $n = 0;
+    $pdo = Database::pdo();
+    $pdo->beginTransaction();
+    try {
+        foreach ($counted as $pid => $v) {
+            if (trim((string) $v) === '' || !preg_match('/^\d+$/', trim((string) $v))) {
+                continue;
+            }
+            $p = Database::one('SELECT id, stock FROM products WHERE id = ? FOR UPDATE', [(int) $pid]);
+            $new = (int) $v;
+            if (!$p || (int) $p['stock'] === $new) {
+                continue;
+            }
+            $delta = $new - (int) $p['stock'];
+            Database::run('UPDATE products SET stock = ? WHERE id = ?', [$new, $p['id']]);
+            Database::insert(
+                "INSERT INTO stock_movements (product_id, type, quantity, reason) VALUES (?, 'adjust', ?, ?)",
+                [$p['id'], $delta, sprintf('Inventario %s: contado %d, sistema tinha %d', date('d/m/Y'), $new, $p['stock'])]
+            );
+            $n++;
+        }
+        $pdo->commit();
+    } catch (Throwable $e) {
+        $pdo->rollBack();
+        throw $e;
+    }
+    flash('ok', $n ? "Estoque acertado em $n item(ns). Cada acerto ficou no historico como \"Inventario\"." : 'Nada para acertar: a contagem bate com o sistema.');
+    redirect(url('inventario', ['cat' => $cat]));
+}
+
+$items = Database::all(
+    "SELECT id, name, brand, condition_type, owner, no_invoice, location, rim, stock FROM products
+     WHERE active = 1 AND category = ? ORDER BY condition_type, owner = 'NETO' DESC, owner, name, brand",
+    [$cat]
+);
+$inactive = (int) Database::value('SELECT COALESCE(SUM(stock),0) FROM products WHERE active = 0 AND category = ?', [$cat]);
+$moves = [];
+if ($items) {
+    $ids = implode(',', array_map('intval', array_column($items, 'id')));
+    foreach (Database::all(
+        "SELECT m.product_id, m.type, m.quantity, m.reason, m.sale_id, m.created_at FROM stock_movements m
+         WHERE m.product_id IN ($ids) AND m.created_at >= DATE_SUB(NOW(), INTERVAL 120 DAY) ORDER BY m.id DESC"
+    ) as $m) {
+        if (count($moves[$m['product_id']] ?? []) < 12) {
+            $moves[$m['product_id']][] = $m;
+        }
+    }
+}
+$total = array_sum(array_map(fn ($i) => (int) $i['stock'], $items));
+$byCond = [];
+foreach ($items as $i) {
+    $byCond[$i['condition_type']] = ($byCond[$i['condition_type']] ?? 0) + (int) $i['stock'];
+}
+$unit = $cat === 'pneu' ? 'un.' : 'jogo(s)';
+?>
+<section class="hero slim"><div><h1>Inventário</h1><p>Digite o que vocês contaram (o caderno) ao lado de cada item. O sistema mostra a diferença na hora e o histórico de cada item que não bate.</p></div>
+  <a class="btn ghost sm" href="<?= e(url('estoque')) ?>">Voltar ao estoque</a></section>
+
+<div class="fin-tabs" style="margin:0 0 12px">
+  <?php foreach ($cats as $k => $l): ?><a class="pill <?= $cat === $k ? 'on' : '' ?>" href="<?= e(url('inventario', ['cat' => $k])) ?>"><?= e($l) ?></a><?php endforeach; ?>
+</div>
+
+<div class="inv-sum card">
+  <div><span>No sistema</span><b><?= $total ?></b><small><?= e($unit) ?> · <?= implode(' · ', array_map(fn ($k, $v) => "$k $v", array_keys($byCond), $byCond)) ?></small></div>
+  <div><span>Contado</span><b id="inv-count">0</b><small id="inv-filled">0 de <?= count($items) ?> itens digitados</small></div>
+  <div><span>Diferença</span><b id="inv-diff">—</b><small id="inv-diffn">itens que não batem: 0</small></div>
+</div>
+<?php if ($inactive > 0): ?><p class="small" style="margin:0 0 10px">⚠ Há <b><?= $inactive ?></b> <?= e($unit) ?> em produtos <b>desativados</b>, que não entram nesta lista nem no total do estoque.</p><?php endif; ?>
+
+<form method="post" class="card" id="inv-form">
+  <?= App\Csrf::field() ?><input type="hidden" name="action" value="apply">
+  <div class="actions" style="justify-content:space-between;align-items:center;margin-bottom:8px">
+    <input type="search" id="inv-q" placeholder="Filtrar: nome, aro, marca..." aria-label="Filtrar itens" style="max-width:320px">
+    <label class="chk small"><input type="checkbox" id="inv-only"> Mostrar só os que não batem</label>
+  </div>
+  <div class="inv-wrap"><table class="inv">
+    <thead><tr><th>Item</th><th class="num">Sistema</th><th class="num">Contado</th><th class="num">Diferença</th></tr></thead>
+    <tbody>
+    <?php foreach ($items as $i): $mv = $moves[$i['id']] ?? []; ?>
+      <tr class="inv-row" data-sys="<?= (int) $i['stock'] ?>" data-t="<?= e(upper($i['name'] . ' ' . $i['brand'] . ' R' . $i['rim'] . ' ' . $i['owner'])) ?>">
+        <td><b><?= e($i['name']) ?></b> <span class="tag <?= $i['condition_type'] === 'usado' ? 'warn' : ($i['condition_type'] === 'atacado' ? 'orange' : 'green') ?>"><?= e($i['condition_type']) ?></span><?= $i['owner'] !== 'NETO' ? ' <span class="tag own-other">' . e($i['owner']) . '</span>' : '' ?><?= $i['brand'] && !str_contains(upper($i['name']), upper((string) $i['brand'])) ? ' <span class="tag">' . e($i['brand']) . '</span>' : '' ?>
+          <?php if ($mv): ?><details class="inv-h"><summary class="small">histórico (últimos 120 dias)</summary>
+            <?php foreach ($mv as $m): ?><div class="small"><span class="muted"><?= e(date('d/m H:i', strtotime($m['created_at']))) ?></span> <b class="<?= $m['quantity'] > 0 && $m['type'] !== 'out' ? 'up' : 'down' ?>"><?= $m['type'] === 'out' ? '-' . abs((int) $m['quantity']) : ($m['quantity'] > 0 ? '+' : '') . (int) $m['quantity'] ?></b> <?= e((string) $m['reason']) ?><?php if ($m['sale_id']): ?> · <a href="<?= e(url('vendas', ['id' => $m['sale_id']])) ?>">venda #<?= (int) $m['sale_id'] ?></a><?php endif; ?></div><?php endforeach; ?>
+          </details><?php else: ?><div class="small muted">sem movimentação nos últimos 120 dias</div><?php endif; ?></td>
+        <td class="num"><?= (int) $i['stock'] ?></td>
+        <td class="num"><input class="inv-in" name="count[<?= (int) $i['id'] ?>]" inputmode="numeric" pattern="\d*" aria-label="Contado de <?= e($i['name']) ?>"></td>
+        <td class="num inv-d">—</td>
+      </tr>
+    <?php endforeach; ?>
+    <?php if (!$items): ?><tr><td colspan="4" class="muted">Nenhum item cadastrado.</td></tr><?php endif; ?>
+    </tbody>
+  </table></div>
+  <p class="small muted" style="margin:12px 0 6px">Só os itens digitados são acertados; os em branco ficam como estão. Cada acerto entra no histórico como “Inventário”, com o que foi contado e o que o sistema tinha.</p>
+  <button class="btn block" type="submit" id="inv-apply" disabled>Acertar o estoque com a contagem</button>
+</form>
+
+<style>
+.inv-sum{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}
+.inv-sum div{display:grid;gap:2px}.inv-sum span{font-size:13px;color:var(--muted);font-weight:600}.inv-sum b{font-size:28px}.inv-sum small{color:var(--muted)}
+.inv-wrap{overflow-x:auto}.inv{width:100%;border-collapse:collapse}.inv th,.inv td{padding:8px 6px;border-bottom:1px solid #eee;text-align:left;vertical-align:top}
+.inv .num{text-align:right;white-space:nowrap}.inv-in{width:80px;text-align:right}
+.inv-h summary{cursor:pointer;margin-top:4px}.inv-h div{margin:3px 0 0 10px}.inv .up{color:#15803d}.inv .down{color:#b91c1c}
+.inv-row.bad{background:#fff7ed}.inv-d.neg{color:#b91c1c;font-weight:800}.inv-d.pos{color:#1d4ed8;font-weight:800}.inv-d.ok{color:#15803d;font-weight:700}
+@media(max-width:700px){.inv-sum{grid-template-columns:1fr}}
+</style>
+<script>
+(function () {
+  const rows = [...document.querySelectorAll('.inv-row')], only = document.getElementById('inv-only'), q = document.getElementById('inv-q');
+  function calc() {
+    let cnt = 0, filled = 0, bad = 0, sysF = 0;
+    rows.forEach((r) => {
+      const v = r.querySelector('.inv-in').value.trim(), d = r.querySelector('.inv-d'), sys = +r.dataset.sys;
+      d.className = 'num inv-d'; r.classList.remove('bad');
+      if (v === '' || !/^\d+$/.test(v)) { d.textContent = '—'; return; }
+      const n = +v, diff = n - sys; filled++; cnt += n; sysF += sys;
+      if (diff === 0) { d.textContent = 'ok'; d.classList.add('ok'); } else { bad++; r.classList.add('bad'); d.textContent = (diff > 0 ? '+' : '') + diff; d.classList.add(diff < 0 ? 'neg' : 'pos'); }
+    });
+    document.getElementById('inv-count').textContent = cnt;
+    document.getElementById('inv-filled').textContent = filled + ' de ' + rows.length + ' itens digitados';
+    const dd = cnt - sysF;
+    document.getElementById('inv-diff').textContent = filled ? (dd > 0 ? '+' : '') + dd : '—';
+    document.getElementById('inv-diffn').textContent = 'itens que não batem: ' + bad + (filled ? ' (comparando só os digitados)' : '');
+    document.getElementById('inv-apply').disabled = !bad;
+    filter();
+  }
+  function filter() {
+    const t = q.value.toUpperCase().trim().split(/\s+/).filter(Boolean);
+    rows.forEach((r) => { r.hidden = (only.checked && !r.classList.contains('bad')) || !t.every((w) => r.dataset.t.includes(w)); });
+  }
+  rows.forEach((r) => r.querySelector('.inv-in').addEventListener('input', calc));
+  only.addEventListener('change', filter); q.addEventListener('input', filter);
+  document.getElementById('inv-form').addEventListener('submit', (e) => { if (!confirm('Acertar o estoque dos itens que não batem com a contagem?')) e.preventDefault(); });
+  calc();
+})();
+</script>

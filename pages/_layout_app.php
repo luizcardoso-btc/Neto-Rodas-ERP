@@ -1,6 +1,6 @@
 <?php
 /** @var string $content @var string $title @var string $page */
-$nav = array_filter(PAGES, fn ($k) => $k !== 'zerar' && ($k !== 'vendedores' || App\Auth::isAdmin()), ARRAY_FILTER_USE_KEY);
+$nav = array_filter(PAGES, fn ($k) => !in_array($k, ['zerar', 'inventario'], true) && ($k !== 'vendedores' || App\Auth::isAdmin()), ARRAY_FILTER_USE_KEY);
 ?><!doctype html>
 <html lang="pt-BR">
 <head>

@@ -10,7 +10,7 @@ use App\Env;
 
 const PAGES = [
     'dashboard' => 'Dashboard', 'estoque' => 'Estoque', 'pdv' => 'PDV', 'pdv_mobile' => 'PDV Mobile', 'orcamento' => 'Orçamento',
-    'vendas' => 'Vendas', 'emprestimos' => 'Empréstimos', 'provador' => 'Provador de rodas', 'crm' => 'CRM', 'financeiro' => 'Financeiro', 'vendedores' => 'Vendedores', 'senha' => 'Minha senha', 'zerar' => 'Zerar vendas',
+    'vendas' => 'Vendas', 'emprestimos' => 'Empréstimos', 'provador' => 'Provador de rodas', 'crm' => 'CRM', 'financeiro' => 'Financeiro', 'vendedores' => 'Vendedores', 'senha' => 'Minha senha', 'zerar' => 'Zerar vendas', 'inventario' => 'Inventário',
 ];
 
 Auth::start();
@@ -40,7 +40,7 @@ try {
     if ($page !== 'login' && !Auth::check() && !$sellerAccess) {
         redirect('index.php?page=login');
     }
-    if (in_array($page, ['vendedores', 'zerar'], true) && !Auth::isAdmin()) {
+    if (in_array($page, ['vendedores', 'zerar', 'inventario'], true) && !Auth::isAdmin()) {
         http_response_code(403);
         exit('Acesso restrito a administradores.');
     }

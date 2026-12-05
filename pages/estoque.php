@@ -159,7 +159,7 @@ $edit = isset($_GET['edit']) ? Database::one('SELECT * FROM products WHERE id = 
 $allProducts = Database::all('SELECT id, name, brand, stock, condition_type, owner, no_invoice, location FROM products WHERE active = 1 ORDER BY name, brand, condition_type LIMIT 2000');
 $v = fn (string $k, string $d = '') => e((string) ($edit[$k] ?? $d));
 ?>
-<section class="hero slim"><div><h1>Estoque</h1><p>Cadastre produtos, acompanhe quantidades e corrija diferencas com ajuste manual. Toda movimentacao fica registrada.</p></div><?php if (App\Auth::isAdmin()): ?><a class="btn ghost sm" href="<?= e(url('estoque', ['rodas_nomes' => 1])) ?>">Nomes das rodas (provador)</a><?php endif; ?></section>
+<section class="hero slim"><div><h1>Estoque</h1><p>Cadastre produtos, acompanhe quantidades e corrija diferencas com ajuste manual. Toda movimentacao fica registrada.</p></div><?php if (App\Auth::isAdmin()): ?><div class="actions"><a class="btn sm" href="<?= e(url('inventario', ['cat' => 'roda'])) ?>">Inventário (contagem)</a><a class="btn ghost sm" href="<?= e(url('estoque', ['rodas_nomes' => 1])) ?>">Nomes das rodas (provador)</a></div><?php endif; ?></section>
 <?php if (!empty($_GET['rodas_nomes']) && App\Auth::isAdmin()) { require __DIR__ . '/_estoque_rodas_nomes.php'; return; } ?>
 
 <?php
